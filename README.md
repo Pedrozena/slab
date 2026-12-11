@@ -168,7 +168,9 @@ Run `slab help` for every option: the icon's picture and color, launch and data 
 - macOS may ignore a separate home folder in **New instance through macOS** mode.
 - Slab isn't notarized. Builds you make yourself open without warnings.
 
-## Files
+## What Slab changes on your Mac
+
+Slab never modifies the apps it opens. Everything it creates is in the places below, and nothing else on your Mac is changed.
 
 | Path | What |
 | --- | --- |
@@ -178,6 +180,12 @@ Run `slab help` for every option: the icon's picture and color, launch and data 
 | `~/Library/Application Support/Slab/Links/<app's bundle identifier>` | The link handler of each app that has a copy, such as **Claude via Slab**. Slab removes it with the app's last shortcut |
 | `~/Library/Logs/Slab/launcher.log` | What the launcher did at each launch (names of variables only, never their values) |
 | `~/Library/Logs/Slab/links.log` | Which copy each link was passed to (the link's scheme only, never the link) |
+
+### Uninstall
+
+1. Quit every copy, then delete each shortcut from Slab (tick the option to move its data to the Trash if you don't need it), or run `slab remove "<name>" --delete-data`. This also removes the link handlers.
+2. Move `Slab.app` to the Trash.
+3. To remove everything else, move `~/Library/Application Support/Slab` and `~/Library/Logs/Slab` to the Trash. The first one holds the copies' data, including their sign-ins.
 
 ## Development
 
