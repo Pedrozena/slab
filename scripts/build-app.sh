@@ -19,12 +19,24 @@ APP="build/Slab.app"
 COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
 SOURCE_DIR="$(pwd -P)"
 
-arch_flags=()
-for arch in $ARCHS; do arch_flags+=(--arch "$arch"); done
+PRODUCTS=(Slab SlabLauncher SlabLinks)
 
 echo "Building Slab $VERSION ($ARCHS)"
-swift build -c release "${arch_flags[@]}"
-BIN_DIR="$(swift build -c release "${arch_flags[@]}" --show-bin-path)"
+# One architecture per `swift build`, merged with lipo afterwards: passing several --arch flags makes
+# SwiftPM use Xcode's XCBuild, which the Command Line Tools alone don't have.
+BIN_DIR="build/bin"
+rm -rf "$BIN_DIR"
+mkdir -p "$BIN_DIR"
+arch_bins=()
+for arch in $ARCHS; do
+  swift build -c release --arch "$arch"
+  arch_bins+=("$(swift build -c release --arch "$arch" --show-bin-path)")
+done
+for product in "${PRODUCTS[@]}"; do
+  inputs=()
+  for dir in "${arch_bins[@]}"; do inputs+=("$dir/$product"); done
+  lipo -create "${inputs[@]}" -output "$BIN_DIR/$product"
+done
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
