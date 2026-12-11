@@ -64,25 +64,25 @@ A shortcut carries its own copy of Slab's launcher. Updating Slab with Check for
 
 ### Claude Desktop
 
-- **Sign in once in each copy.** Each copy keeps its own account, chats and settings.
-- **Sign in from the copy itself, with the other Claude open or not.** A sign-in started in a copy ends in that copy, and while a copy is open Claude's links (`claude://…`) go to the Claude you used last. See [Links](#links).
-- **Each copy has its own Dock icon**, with the shortcut's icon and name, and the original Claude opens and quits on its own.
-- **To keep a copy in the Dock, drag the shortcut there from the Finder.** Keep in Dock on the running icon pins the copy of Claude inside the shortcut, which opens with the original Claude's data.
-- **Claude Code has separate settings per copy.** Claude Code inside a copy keeps its settings and history in the copy's data folder instead of `~/.claude`. You can turn this off per shortcut.
-- **Claude in Chrome stays paired with the original Claude only.**
-- **Updates:** update the original Claude. Each copy picks the new version up the next time it opens.
+- Sign in once in each copy: each keeps its own account, chats and settings.
+- Sign in from the copy itself, whether the other Claude is open or not. A sign-in started in a copy ends in that copy, and while a copy is open, Claude's links (`claude://…`) go to the Claude you used last (see [Links](#links)).
+- Each copy has its own Dock icon, with the shortcut's icon and name, and the original Claude opens and quits on its own.
+- To keep a copy in the Dock, drag the shortcut there from the Finder. Keep in Dock on the running icon pins the copy of Claude inside the shortcut, which opens with the original Claude's data.
+- Claude Code inside a copy keeps its settings and history in the copy's data folder instead of `~/.claude`. You can turn this off per shortcut.
+- Claude in Chrome stays paired with the original Claude only.
+- To update Claude, update the original app. Each copy picks up the new version the next time it opens.
 - All copies write their logs to the same `~/Library/Logs/Claude` folder.
 
 ### ChatGPT
 
 OpenAI's desktop app, which is called ChatGPT or Codex depending on its version.
 
-- **Sign in once in each copy.** Each copy keeps its own account, chats and settings. A sign-in started in a copy ends in that copy: the result comes back to the app that asked over a local connection, not as a link.
-- **Each copy has its own Codex home.** ChatGPT keeps its account, its chats and its Codex settings in `~/.codex`. A copy keeps them in `Codex` inside its data folder, and downloads its tools there again the first time it opens. What you set up in `~/.codex`, `config.toml` for instance, isn't carried over: copy what a copy should have.
-- **Updates:** update the original ChatGPT. Each copy picks the new version up the next time it opens. Slab turns ChatGPT's own updater off inside a copy, because an update installed there would reopen the copy without Slab, with the original app's account and data.
-- **To keep a copy in the Dock, drag the shortcut there from the Finder**, as with Claude.
+- Sign in once in each copy: each keeps its own account, chats and settings. A sign-in started in a copy ends in that copy: the result comes back to the app that asked over a local connection, not as a link.
+- ChatGPT keeps its account, its chats and its Codex settings in `~/.codex`. A copy keeps them in `Codex` inside its data folder, and downloads its tools there again the first time it opens. What you set up in `~/.codex`, `config.toml` for instance, isn't carried over: copy what a copy should have.
+- To update ChatGPT, update the original app. Each copy picks up the new version the next time it opens. Slab turns ChatGPT's own updater off inside a copy, because an update installed there would reopen the copy without Slab, with the original app's account and data.
+- To keep a copy in the Dock, drag the shortcut there from the Finder, as with Claude.
 - All copies write their logs to the same `~/Library/Logs/com.openai.codex` folder.
-- **A ChatGPT shortcut made with an earlier Slab never opened**: Slab took ChatGPT for a native app. Select the shortcut in Slab and click **Save**, or run `slab update`, and Slab switches it to the launch mode that works.
+- ChatGPT shortcuts made with an earlier Slab never opened, because that Slab took ChatGPT for a native app. To fix one, select it in Slab and click **Save**, or run `slab update`: Slab switches it to the launch mode that works.
 
 ## How it works
 
