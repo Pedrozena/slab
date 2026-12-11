@@ -198,9 +198,10 @@ enum ICNSWriter {
     }
 }
 
-/// Slab's own icon: two fanned cards, one of everything twice.
+/// Slab's own icon: the square artwork in `Resources/AppIcon.jpg` (two fanned cards, one of
+/// everything twice), cut to the tile of the standard macOS icon grid.
 enum AppIconArt {
-    static func render(pixels: Int) -> NSBitmapImageRep? {
+    static func render(artwork: CGImageSource, pixels: Int) -> NSBitmapImageRep? {
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
@@ -211,69 +212,38 @@ enum AppIconArt {
         NSGraphicsContext.current = context
         let unit = CGFloat(pixels) / 1024
 
-        func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> NSRect {
-            NSRect(x: x * unit, y: y * unit, width: w * unit, height: h * unit)
-        }
-
-        // Background tile, on the standard macOS icon grid.
-        let tile = NSBezierPath(roundedRect: rect(100, 100, 824, 824), xRadius: 185 * unit, yRadius: 185 * unit)
+        // The tile, with its shadow.
+        let frame = NSRect(x: 100 * unit, y: 100 * unit, width: 824 * unit, height: 824 * unit)
+        let tile = NSBezierPath(roundedRect: frame, xRadius: 185 * unit, yRadius: 185 * unit)
         NSGraphicsContext.saveGraphicsState()
         let drop = NSShadow()
         drop.shadowColor = NSColor.black.withAlphaComponent(0.28)
         drop.shadowBlurRadius = 24 * unit
         drop.shadowOffset = NSSize(width: 0, height: -10 * unit)
         drop.set()
-        NSColor(hex: "#F4F1EA")!.setFill()
+        NSColor.black.setFill()
         tile.fill()
         NSGraphicsContext.restoreGraphicsState()
-        NSGradient(starting: NSColor(hex: "#FFFDF8")!, ending: NSColor(hex: "#E9E4D8")!)?.draw(in: tile, angle: -90)
 
-        // Two cards, fanned: shapes are drawn around the origin, then turned and moved into place.
-        func placed(_ path: NSBezierPath, x: CGFloat, y: CGFloat, degrees: CGFloat) -> NSBezierPath {
-            var transform = AffineTransform(translationByX: x * unit, byY: y * unit)
-            transform.rotate(byDegrees: degrees)
-            path.transform(using: transform)
-            return path
-        }
-        func card(x: CGFloat, y: CGFloat, degrees: CGFloat) -> NSBezierPath {
-            placed(NSBezierPath(roundedRect: rect(-180, -250, 360, 500), xRadius: 56 * unit, yRadius: 56 * unit), x: x, y: y, degrees: degrees)
-        }
-        func corner(x: CGFloat, y: CGFloat, degrees: CGFloat) -> NSBezierPath {
-            placed(NSBezierPath(ovalIn: rect(-136, 150, 52, 52)), x: x, y: y, degrees: degrees)
-        }
-        let back = card(x: 418, y: 540, degrees: 12)
-        let front = card(x: 606, y: 486, degrees: -8)
-        NSGradient(starting: NSColor(hex: "#3E63DD")!, ending: NSColor(hex: "#6E56CF")!)?.draw(in: back, angle: -60)
-
-        NSGraphicsContext.saveGraphicsState()
-        let lift = NSShadow()
-        lift.shadowColor = NSColor.black.withAlphaComponent(0.30)
-        lift.shadowBlurRadius = 30 * unit
-        lift.shadowOffset = NSSize(width: 0, height: -12 * unit)
-        lift.set()
-        NSColor(hex: "#F76B15")!.setFill()
-        front.fill()
-        NSGraphicsContext.restoreGraphicsState()
-        NSGradient(starting: NSColor(hex: "#FF8A4C")!, ending: NSColor(hex: "#E5484D")!)?.draw(in: front, angle: -60)
-
-        // Where the cards overlap, a darker blend, so they read as two copies of one thing.
-        NSGraphicsContext.saveGraphicsState()
-        front.addClip()
-        NSColor(hex: "#5B2A86")!.withAlphaComponent(0.55).setFill()
-        back.fill()
-        NSGraphicsContext.restoreGraphicsState()
-
-        // A mark in the top corner of each card.
-        NSColor.white.withAlphaComponent(0.9).setFill()
-        corner(x: 418, y: 540, degrees: 12).fill()
-        corner(x: 606, y: 486, degrees: -8).fill()
+        // The artwork fills the tile. ImageIO scales it down first: drawn straight into a small
+        // icon, the large picture would lose its thin lines to aliasing.
+        let thumbnail: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(frame.width.rounded(.up)),
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(artwork, 0, thumbnail as CFDictionary) else { return nil }
+        tile.addClip()
+        context.cgContext.interpolationQuality = .high
+        context.cgContext.draw(image, in: frame)
 
         context.flushGraphics()
         return rep
     }
 
-    static func icnsData() -> Data? {
-        ICNSWriter.data { render(pixels: $0) }
+    /// The `.icns` file for the artwork at `url`. Nil if it cannot be read.
+    static func icnsData(artwork url: URL) -> Data? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 0 else { return nil }
+        return ICNSWriter.data { render(artwork: source, pixels: $0) }
     }
 }
 
