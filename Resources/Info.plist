@@ -26,6 +26,12 @@
 	<string>public.app-category.utilities</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Check for Updates runs scripts/update.sh from the Slab checkout Slab was built from, which can be in your Documents folder.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Check for Updates runs scripts/update.sh from the Slab checkout Slab was built from, which can be on your Desktop.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Check for Updates runs scripts/update.sh from the Slab checkout Slab was built from, which can be in your Downloads folder.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

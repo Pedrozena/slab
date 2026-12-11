@@ -18,6 +18,8 @@ final class Updater: ObservableObject {
     @Published private(set) var state: State = .checking
     /// The script's output: installed and latest commit, then the changes.
     @Published private(set) var output = ""
+    /// macOS refused Slab access to the folder holding its checkout (Documents, Desktop, Downloads…).
+    @Published private(set) var needsFolderAccess = false
 
     private var process: Process?
 
@@ -46,12 +48,44 @@ final class Updater: ObservableObject {
             return
         }
         state = .checking
-        run(["--check", "--app", appURL.path]) { [weak self] status in
-            switch status {
-            case 0: self?.state = .upToDate
-            case 10: self?.state = .available
-            default: self?.state = .failed
+        needsFolderAccess = false
+        Task {
+            guard await self.canReadCheckout() else { return }
+            self.run(["--check", "--app", self.appURL.path]) { [weak self] status in
+                switch status {
+                case 0: self?.state = .upToDate
+                case 10: self?.state = .available
+                default: self?.state = .failed
+                }
             }
+        }
+    }
+
+    /// The script runs as Slab's child, so macOS checks Slab's access to a protected folder
+    /// (Documents, Desktop, Downloads) but never asks on bash's behalf: bash just gets
+    /// "Operation not permitted". Reading the script here first makes macOS ask for Slab.
+    private func canReadCheckout() async -> Bool {
+        guard let script else { return false }
+        let error: Error? = await Task.detached {
+            do { _ = try Data(contentsOf: script); return nil } catch { return error }
+        }.value
+        guard let error else { return true }
+        let folder = script.deletingLastPathComponent().deletingLastPathComponent().path
+        needsFolderAccess = true
+        finish(.failed, """
+            macOS doesn't let Slab read its source at \(folder).
+
+            Turn Slab on in System Settings › Privacy & Security › Files & Folders (or Full Disk Access), \
+            then check again. Or run scripts/update.sh in Terminal from that folder.
+
+            (\(error.localizedDescription))
+            """)
+        return false
+    }
+
+    func openPrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -145,6 +179,10 @@ struct UpdateView: View {
                     Button("Relaunch Slab") { updater.relaunch() }.keyboardShortcut(.defaultAction)
                 case .checking, .updating:
                     Button("Close") { dismiss() }.disabled(updater.state == .updating)
+                case .failed where updater.needsFolderAccess:
+                    Button("Open Privacy Settings") { updater.openPrivacySettings() }
+                    Button("Check Again") { updater.check() }
+                    Button("OK") { dismiss() }.keyboardShortcut(.defaultAction)
                 case .upToDate, .failed:
                     Button("OK") { dismiss() }.keyboardShortcut(.defaultAction)
                 }
