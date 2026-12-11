@@ -1,0 +1,362 @@
+import AppKit
+import SlabKit
+import SwiftUI
+
+struct AlertInfo: Identifiable {
+    let id = UUID()
+    var title: String
+    var message: String
+    var actionTitle: String?
+    var action: (() -> Void)?
+}
+
+/// App state: the shortcuts on this Mac, the selection, and the editor's draft.
+@MainActor
+final class ShortcutStore: ObservableObject {
+    @Published private(set) var shortcuts: [Shortcut] = []
+    /// Running copies by shortcut id.
+    @Published private(set) var running: [String: [pid_t]] = [:]
+    @Published var draft: ShortcutDraft?
+    @Published var alert: AlertInfo?
+    @Published var selection: String? {
+        didSet {
+            guard selection != oldValue, let id = selection, let shortcut = shortcuts.first(where: { $0.id == id }) else { return }
+            if draft?.original?.id != id { draft = ShortcutDraft(editing: shortcut) }
+        }
+    }
+
+    private var observers: [NSObjectProtocol] = []
+
+    init() {
+        reload()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.refreshRunning() }
+            })
+        }
+        if let first = shortcuts.first {
+            selection = first.id
+        } else {
+            startNewShortcut()
+        }
+    }
+
+    func reload() {
+        shortcuts = ShortcutLibrary.all()
+        refreshRunning()
+    }
+
+    func refreshRunning() {
+        running = RunningShortcuts.find(shortcuts)
+    }
+
+    func isRunning(_ shortcut: Shortcut) -> Bool {
+        running[shortcut.id] != nil
+    }
+
+    func startNewShortcut(target: URL? = nil) {
+        selection = nil
+        let draft = ShortcutDraft(taken: shortcuts.map(\.config.name))
+        if let target { draft.setTarget(target) }
+        self.draft = draft
+    }
+
+    /// Leaves the new-shortcut editor: back to the first shortcut, or to the app picker.
+    func cancelNew() {
+        if let first = shortcuts.first {
+            draft = ShortcutDraft(editing: first)
+            selection = first.id
+        } else {
+            startNewShortcut()
+        }
+    }
+
+    func save(_ draft: ShortcutDraft) {
+        guard let config = draft.makeConfig() else { return }
+        if let original = draft.original, isRunning(original) {
+            alert = AlertInfo(
+                title: "Quit “\(original.config.name)” to save",
+                message: "Changes rebuild the shortcut, which cannot happen while it is open.",
+                actionTitle: "Quit \(original.config.name)",
+                action: { [weak self] in self?.quit(original) }
+            )
+            return
+        }
+        do {
+            let url = try ShortcutBuilder.build(config, at: draft.destination, replacing: draft.original?.url)
+            reload()
+            if let saved = shortcuts.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) {
+                self.draft = ShortcutDraft(editing: saved)
+                selection = saved.id
+            }
+        } catch {
+            alert = AlertInfo(title: "The shortcut could not be saved", message: error.localizedDescription)
+        }
+    }
+
+    func delete(_ shortcut: Shortcut, removingData: Bool) {
+        if isRunning(shortcut) {
+            alert = AlertInfo(
+                title: "Quit “\(shortcut.config.name)” first",
+                message: "A shortcut cannot be deleted while it is open.",
+                actionTitle: "Quit \(shortcut.config.name)",
+                action: { [weak self] in self?.quit(shortcut) }
+            )
+            return
+        }
+        do {
+            try ShortcutBuilder.delete(shortcut, removingData: removingData)
+        } catch {
+            alert = AlertInfo(title: "The shortcut could not be deleted", message: error.localizedDescription)
+        }
+        reload()
+        if let first = shortcuts.first {
+            draft = ShortcutDraft(editing: first)
+            selection = first.id
+        } else {
+            startNewShortcut()
+        }
+    }
+
+    func launch(_ shortcut: Shortcut) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: shortcut.url, configuration: configuration) { [weak self] _, error in
+            guard let error else { return }
+            Task { @MainActor in
+                self?.alert = AlertInfo(title: "“\(shortcut.config.name)” could not be opened", message: error.localizedDescription)
+            }
+        }
+    }
+
+    func quit(_ shortcut: Shortcut) {
+        for pid in RunningShortcuts.find([shortcut])[shortcut.id] ?? [] {
+            NSRunningApplication(processIdentifier: pid)?.terminate()
+        }
+    }
+
+    func reveal(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func openFolder(_ url: URL) {
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Apps people often want a second copy of, if installed. Claude first.
+    var suggestedApps: [URL] {
+        let names = [
+            "Claude", "ChatGPT", "Codex", "Cursor", "Visual Studio Code", "Slack", "Discord", "WhatsApp", "Telegram",
+            "Signal", "Notion", "Microsoft Teams", "Google Chrome", "Firefox", "Brave Browser",
+        ]
+        let folders = ShortcutLibrary.searchFolders
+        var result: [URL] = []
+        for name in names {
+            for folder in folders {
+                let url = folder.appendingPathComponent(name + ".app", isDirectory: true)
+                if FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Info.plist").path), !ShortcutBundle.isShortcut(url) {
+                    result.append(url)
+                    break
+                }
+            }
+            if result.count == 6 { break }
+        }
+        return result
+    }
+}
+
+/// The editor's working copy of a shortcut.
+@MainActor
+final class ShortcutDraft: ObservableObject {
+    let original: Shortcut?
+    private let taken: [String]
+
+    @Published private(set) var target: TargetApp?
+    @Published private(set) var baseIcon: NSImage?
+    @Published private(set) var targetIsSandboxed = false
+    @Published var name: String {
+        didSet { nameChanged(from: oldValue) }
+    }
+    @Published var badgeText: String
+    @Published var badgeColor: Color
+    @Published var badgeTextColor: Color
+    @Published var launchMode: LaunchMode
+    @Published var dataMode: DataMode
+    @Published var dataPath: String
+    @Published var separateClaudeCode: Bool
+    @Published var argumentsText: String
+    @Published var environmentText: String
+    @Published var handlesLinks: Bool
+    @Published var privateItemsText: String
+    @Published var location: URL
+
+    private var badgeFollowsName: Bool
+    private var dataPathFollowsName: Bool
+
+    static let swatches = ["#E5484D", "#F76B15", "#FFC53D", "#30A46C", "#0090FF", "#8E4EC6", "#D6409F", "#60646C"]
+
+    var isNew: Bool { original == nil }
+
+    /// A new shortcut.
+    init(taken: [String]) {
+        original = nil
+        self.taken = taken
+        name = ""
+        badgeText = ""
+        badgeColor = Color(hex: Self.swatches[0])
+        badgeTextColor = .white
+        launchMode = .ownIdentity
+        dataMode = .chromiumProfile
+        dataPath = ""
+        separateClaudeCode = true
+        argumentsText = ""
+        environmentText = ""
+        handlesLinks = false
+        privateItemsText = ""
+        location = ShortcutBuilder.defaultLocation
+        badgeFollowsName = true
+        dataPathFollowsName = true
+    }
+
+    /// An existing shortcut.
+    init(editing shortcut: Shortcut) {
+        let config = shortcut.config
+        original = shortcut
+        taken = []
+        name = config.name
+        badgeText = config.badge?.text ?? ""
+        badgeColor = Color(hex: config.badge?.backgroundColor ?? Self.swatches[0])
+        badgeTextColor = Color(hex: config.badge?.textColor ?? "#FFFFFF")
+        launchMode = config.launchMode
+        dataMode = config.dataMode
+        dataPath = config.dataPath
+        separateClaudeCode = config.separateClaudeCode
+        argumentsText = TextFormats.joinArguments(config.arguments)
+        environmentText = TextFormats.formatEnvironment(config.environment)
+        handlesLinks = config.handlesLinksAndDocuments
+        privateItemsText = config.privateHomeItems.joined(separator: ", ")
+        location = shortcut.url.deletingLastPathComponent()
+        badgeFollowsName = false
+        dataPathFollowsName = false
+        if let url = TargetApp.locate(path: config.targetPath, bundleIdentifier: config.targetBundleIdentifier) {
+            loadTarget(url)
+        }
+    }
+
+    func setTarget(_ url: URL) {
+        loadTarget(url)
+        guard let target else { return }
+        if isNew || target.launchProblem(launchMode) != nil { launchMode = target.recommendedLaunchMode }
+        guard isNew else { return }
+        dataMode = target.recommendedDataMode
+        name = ShortcutBuilder.suggestedName(for: target, taken: taken)
+    }
+
+    private func loadTarget(_ url: URL) {
+        guard let app = try? TargetApp(url: url) else { return }
+        target = app
+        baseIcon = IconRenderer.baseIcon(for: app.url)
+        targetIsSandboxed = app.isSandboxed
+    }
+
+    private func nameChanged(from oldName: String) {
+        guard let target else { return }
+        if badgeFollowsName, badgeText == ShortcutBuilder.suggestedBadge(name: oldName, target: target) || badgeText.isEmpty {
+            badgeText = ShortcutBuilder.suggestedBadge(name: name, target: target)
+        }
+        if dataPathFollowsName, dataPath == ShortcutBuilder.defaultDataPath(name: oldName) || dataPath.isEmpty {
+            dataPath = ShortcutBuilder.defaultDataPath(name: name)
+        }
+    }
+
+    func userEditedBadge() { badgeFollowsName = false }
+
+    /// A folder picked in an open panel.
+    func userChoseDataPath(_ path: String) {
+        dataPath = Slab.abbreviate(path)
+        dataPathFollowsName = false
+    }
+
+    /// Text typed in the data folder field.
+    func userEditedDataPath(_ path: String) {
+        dataPath = path
+        dataPathFollowsName = false
+    }
+
+    var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
+
+    var destination: URL { ShortcutBuilder.bundleURL(name: trimmedName, in: location) }
+
+    var badge: Badge? {
+        let text = badgeText.trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : Badge(text: text, backgroundColor: badgeColor.hexString, textColor: badgeTextColor.hexString)
+    }
+
+    func makeConfig() -> ShortcutConfig? {
+        guard let target else { return nil }
+        var config = original?.config ?? ShortcutBuilder.defaultConfig(target: target, name: trimmedName)
+        config.name = trimmedName
+        config.targetPath = target.url.path
+        config.targetBundleIdentifier = target.bundleIdentifier
+        config.launchMode = launchMode
+        config.dataMode = dataMode
+        config.dataPath = dataPath.isEmpty ? ShortcutBuilder.defaultDataPath(name: trimmedName) : dataPath
+        config.separateClaudeCode = separateClaudeCode
+        config.arguments = TextFormats.splitArguments(argumentsText)
+        config.environment = TextFormats.parseEnvironment(environmentText)
+        config.handlesLinksAndDocuments = handlesLinks
+        config.privateHomeItems = TextFormats.parseList(privateItemsText)
+        config.badge = badge
+        return config
+    }
+
+    var hasChanges: Bool {
+        guard let original else { return true }
+        return makeConfig() != original.config || destination.standardizedFileURL != original.url.standardizedFileURL
+    }
+
+    /// Reasons the shortcut cannot be saved yet.
+    var problems: [String] {
+        var result: [String] = []
+        guard let target else { return ["Choose the app this shortcut opens."] }
+        if target.isShortcut { result.append("\(target.url.lastPathComponent) is itself a Slab shortcut. Choose the original app.") }
+        if let problem = target.launchProblem(launchMode) {
+            result.append(problem + " Choose “\(LaunchMode.originalIdentity.title)”.")
+        }
+        if trimmedName.isEmpty { result.append("Give the shortcut a name.") }
+        let destination = destination.standardizedFileURL
+        if !trimmedName.isEmpty, FileLinks.exists(destination.path), destination != original?.url.standardizedFileURL {
+            result.append("\(Slab.abbreviate(destination.path)) already exists. Pick another name.")
+        }
+        if !trimmedName.isEmpty, destination == target.url.standardizedFileURL {
+            result.append("The shortcut cannot replace the original app. Pick another name.")
+        }
+        return result
+    }
+
+    /// Things worth knowing that do not block saving.
+    func warnings(among shortcuts: [Shortcut]) -> [String] {
+        var result: [String] = []
+        guard let target else { return result }
+        if targetIsSandboxed {
+            result.append("\(target.displayName) runs in the App Sandbox: macOS keeps its data in its own container, so it cannot be separated. The shortcut will share the original app's data.")
+        }
+        if dataMode == .shared {
+            result.append("With no separation the shortcut shows the same account as the original app.")
+        } else if let config = makeConfig() {
+            let sharing = ShortcutBuilder.shortcutsSharingData(with: config, among: shortcuts).map { "“\($0.config.name)”" }
+            if !sharing.isEmpty {
+                result.append("This data folder is also used by \(sharing.joined(separator: ", ")). Both will show the same account and should not run at the same time.")
+            }
+        }
+        if launchMode == .launchServices, dataMode == .home {
+            result.append("macOS may ignore a separate home folder when it opens the app itself. Prefer “\(LaunchMode.ownIdentity.title)” or “\(LaunchMode.originalIdentity.title)”.")
+        }
+        if launchMode == .ownIdentity, target.engine == .gecko {
+            result.append("“\(LaunchMode.ownIdentity.title)” has not been tested with Firefox-based apps. If \(target.displayName) does not open, choose “\(LaunchMode.originalIdentity.title)”.")
+        }
+        return result
+    }
+}
