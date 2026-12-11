@@ -25,6 +25,77 @@ final class TargetAppTests: FolderTestCase {
         XCTAssertFalse(native.isShortcut)
     }
 
+    /// ChatGPT is an Electron app whose framework is "Codex Framework" and whose renderer helper
+    /// is "Codex (Renderer)", inside the framework.
+    func testChromiumIsFoundUnderOtherNames() throws {
+        let renamed = try TargetApp(url: app(
+            "Renamed", bundleIdentifier: "com.example.renamed",
+            folders: ["Contents/Frameworks/Codex Framework.framework/Versions/158.0.1/Helpers/Codex (Renderer).app"]
+        ))
+        XCTAssertEqual(renamed.engine, .chromium)
+        XCTAssertFalse(renamed.isElectron)
+        XCTAssertEqual(renamed.recommendedLaunchMode, .clonedIdentity)
+        XCTAssertNotNil(renamed.launchProblem(.ownIdentity))
+
+        let sealed = try TargetApp(url: app("Sealed", bundleIdentifier: "com.example.sealed", info: [
+            "ElectronAsarIntegrity": ["Resources/app.asar": ["algorithm": "SHA256", "hash": "00"]],
+        ]))
+        XCTAssertTrue(sealed.isElectron)
+        XCTAssertEqual(sealed.engine, .chromium)
+
+        let packed = try TargetApp(url: app("Packed", bundleIdentifier: "com.example.packed", files: ["Contents/Resources/app.asar"]))
+        XCTAssertTrue(packed.isElectron)
+        XCTAssertEqual(packed.engine, .chromium)
+
+        for principal in ["BrowserCrApplication", "AtomApplication"] {
+            let byClass = try TargetApp(url: app("By \(principal)", bundleIdentifier: "com.example.class", info: ["NSPrincipalClass": principal]))
+            XCTAssertEqual(byClass.engine, .chromium, principal)
+        }
+
+        let embedded = try TargetApp(url: app(
+            "Embedded", bundleIdentifier: "com.example.embedded",
+            files: ["Contents/Frameworks/Engine.framework/Versions/A/Resources/chrome_100_percent.pak"]
+        ))
+        XCTAssertEqual(embedded.engine, .chromium)
+
+        // The Chromium Embedded Framework has no Versions folder.
+        let flat = try TargetApp(url: app(
+            "Flat", bundleIdentifier: "com.example.flat",
+            files: ["Contents/Frameworks/Chromium Embedded Framework.framework/Resources/chrome_100_percent.pak"]
+        ))
+        XCTAssertEqual(flat.engine, .chromium)
+        let flatHelpers = try TargetApp(url: app(
+            "Flat Helpers", bundleIdentifier: "com.example.flathelpers",
+            folders: ["Contents/Frameworks/Engine.framework/Helpers/Engine (Renderer).app"]
+        ))
+        XCTAssertEqual(flatHelpers.engine, .chromium)
+
+        // Other engines carry ICU data and helper apps too.
+        let flutter = try TargetApp(url: app(
+            "Flutterish", bundleIdentifier: "com.example.flutter",
+            info: ["NSPrincipalClass": "NSApplication"],
+            files: ["Contents/Frameworks/FlutterMacOS.framework/Versions/A/Resources/icudtl.dat"],
+            folders: ["Contents/Frameworks/Updater.app", "Contents/Frameworks/Other.framework/Versions/A/Helpers/Crash Reporter.app"]
+        ))
+        XCTAssertEqual(flutter.engine, .native)
+        XCTAssertFalse(flutter.isElectron)
+    }
+
+    func testChatGPTKeepsItsFilesUnderCodex() throws {
+        let chatGPT = try TargetApp(url: app("ChatGPT", bundleIdentifier: TargetApp.codexDesktopBundleIdentifier))
+        XCTAssertTrue(chatGPT.isCodexDesktop)
+        let own = NameMatcher(tokens: chatGPT.nameTokens)
+        XCTAssertTrue(own.matches(".codex"))
+        XCTAssertTrue(own.matches("Codex"))
+        XCTAssertTrue(own.matches("com.openai.codex.plist"))
+        XCTAssertTrue(own.matches("ChatGPT"))
+        XCTAssertFalse(own.matches("Codexia"))
+
+        let namesake = try TargetApp(url: app("ChatGPT Notes", bundleIdentifier: "com.example.notes"))
+        XCTAssertFalse(namesake.isCodexDesktop)
+        XCTAssertFalse(NameMatcher(tokens: namesake.nameTokens).matches(".codex"))
+    }
+
     func testUpdaters() throws {
         let squirrel = try TargetApp(url: app("S", bundleIdentifier: "com.example.s", folders: ["Contents/Frameworks/Squirrel.framework"]))
         XCTAssertTrue(squirrel.usesSquirrel)

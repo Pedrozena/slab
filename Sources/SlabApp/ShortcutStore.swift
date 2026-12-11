@@ -123,10 +123,41 @@ final class ShortcutStore: ObservableObject {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         NSWorkspace.shared.openApplication(at: shortcut.url, configuration: configuration) { [weak self] _, error in
-            guard let error else { return }
             Task { @MainActor in
-                self?.alert = AlertInfo(title: "“\(shortcut.config.name)” could not be opened", message: error.localizedDescription)
+                if let error {
+                    self?.alert = AlertInfo(title: "“\(shortcut.config.name)” could not be opened", message: error.localizedDescription)
+                } else {
+                    self?.checkItStaysOpen(shortcut)
+                }
             }
+        }
+    }
+
+    /// Says so when the copy is gone moments after it opened. A copy that cannot start quits
+    /// at once and shows nothing, which looks like an Open button that does nothing.
+    private func checkItStaysOpen(_ shortcut: Shortcut) {
+        let config = shortcut.config
+        // Only where a running copy can be told from the original app: by its own identity, or by
+        // its data folder on its command line. See `RunningShortcuts`.
+        let canTell: Bool
+        switch config.launchMode {
+        case .ownIdentity, .clonedIdentity: canTell = true
+        case .originalIdentity: canTell = config.dataMode != .shared
+        // macOS may leave the separate home out of a new instance's environment.
+        case .launchServices: canTell = config.dataMode == .chromiumProfile || config.dataMode == .firefoxProfile
+        }
+        guard canTell else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            refreshRunning()
+            guard !isRunning(shortcut), FileLinks.exists(shortcut.url.path) else { return }
+            var message = "It closed a moment after it opened. If you did not quit it yourself, the app could not start from this shortcut."
+            if ShortcutBuilder.repaired(config) != nil {
+                message += " Slab now knows a way that works for this app: select the shortcut and click Save."
+            } else {
+                message += " Try another launch mode under Advanced. Slab's log in ~/Library/Logs/Slab/launcher.log shows what was run."
+            }
+            alert = AlertInfo(title: "“\(config.name)” did not stay open", message: message)
         }
     }
 
@@ -215,6 +246,9 @@ final class ShortcutDraft: ObservableObject {
 
     /// The shortcut was made by another version of Slab; saving it brings it up to date.
     let isOutdated: Bool
+    /// The app cannot run in the mode the shortcut was made with, so the editor shows the modes
+    /// Slab recommends for it instead. See `ShortcutConfig.repaired(for:)`.
+    private(set) var wasRepaired = false
 
     private var badgeFollowsName: Bool
     private var dataPathFollowsName: Bool
@@ -277,6 +311,11 @@ final class ShortcutDraft: ObservableObject {
         dataPathFollowsName = false
         if let url = TargetApp.locate(path: config.targetPath, bundleIdentifier: config.targetBundleIdentifier) {
             loadTarget(url)
+        }
+        if let target, let repaired = config.repaired(for: target) {
+            launchMode = repaired.launchMode
+            dataMode = repaired.dataMode
+            wasRepaired = true
         }
     }
 

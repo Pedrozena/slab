@@ -206,6 +206,13 @@ enum ShortcutBuilder {
         )
     }
 
+    /// `config` with modes its app can run in, when it cannot run as it is. See `ShortcutConfig.repaired(for:)`.
+    static func repaired(_ config: ShortcutConfig) -> ShortcutConfig? {
+        guard let url = TargetApp.locate(path: config.targetPath, bundleIdentifier: config.targetBundleIdentifier),
+              let target = try? TargetApp(url: url) else { return nil }
+        return config.repaired(for: target)
+    }
+
     /// Writes the shortcut for `config` at `destination`. When editing, `previous` is the shortcut's
     /// current location; it is replaced (or removed, if the name changed).
     @discardableResult

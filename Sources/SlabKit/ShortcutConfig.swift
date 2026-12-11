@@ -220,3 +220,17 @@ public struct ShortcutConfig: Codable, Hashable, Sendable {
         try PropertyListDecoder().decode(ShortcutConfig.self, from: data)
     }
 }
+
+extension ShortcutConfig {
+    /// This shortcut with the modes Slab recommends for `target`, when the app cannot run in the
+    /// launch mode the shortcut has: it was made before Slab knew what the app is built on, and
+    /// has never opened. Nil when the app can run as the shortcut is.
+    public func repaired(for target: TargetApp) -> ShortcutConfig? {
+        guard target.launchProblem(launchMode) != nil else { return nil }
+        var repaired = self
+        repaired.launchMode = target.recommendedLaunchMode
+        // The private home was the choice for an app taken for a native one.
+        if dataMode == .home { repaired.dataMode = target.recommendedDataMode }
+        return repaired
+    }
+}

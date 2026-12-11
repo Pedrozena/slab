@@ -39,6 +39,7 @@ public enum DataLayout {
     public static func home(_ root: URL) -> URL { root.appendingPathComponent("Home", isDirectory: true) }
     public static func firefoxProfile(_ root: URL) -> URL { root.appendingPathComponent("Profile", isDirectory: true) }
     public static func claudeCode(_ root: URL) -> URL { root.appendingPathComponent("ClaudeCode", isDirectory: true) }
+    public static func codexHome(_ root: URL) -> URL { root.appendingPathComponent("Codex", isDirectory: true) }
 }
 
 public enum LaunchPlanner {
@@ -66,6 +67,16 @@ public enum LaunchPlanner {
             let folder = DataLayout.userData(root)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             arguments.append("--user-data-dir=\(folder.path)")
+            if target.isCodexDesktop {
+                // OpenAI's app picks its data folder itself, whatever --user-data-dir says, unless
+                // this variable names one. Its account, chats and settings are in its Codex home,
+                // ~/.codex, which CODEX_HOME moves. The app starts its own second instance like this.
+                overrides["CODEX_ELECTRON_USER_DATA_PATH"] = folder.path
+                let codexHome = DataLayout.codexHome(root)
+                // Private to the user, as ~/.codex is: it holds the sign-in.
+                try fm.createDirectory(at: codexHome, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                overrides["CODEX_HOME"] = codexHome.path
+            }
         case .firefoxProfile:
             let folder = DataLayout.firefoxProfile(root)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -104,6 +115,13 @@ public enum LaunchPlanner {
             for folder in cachesFolders {
                 UpdateGuard.blockSquirrel(bundleIdentifier: config.bundleIdentifier, cachesFolder: folder)
             }
+        }
+
+        // OpenAI's app would install an update over the copy inside the shortcut, then reopen that
+        // copy on its own, without Slab: with the original app's account and data. This is the
+        // app's own switch for its updater. Updates come from the original app.
+        if config.launchMode == .clonedIdentity, target.isCodexDesktop {
+            overrides["CODEX_SPARKLE_ENABLED"] = "false"
         }
 
         // Launch Services applies the app's LSEnvironment when it opens the original app. Do the same.

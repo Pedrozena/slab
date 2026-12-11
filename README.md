@@ -71,6 +71,17 @@ A shortcut carries its own copy of Slab's launcher. Updating Slab with Check for
 - **Updates:** update the original Claude. Each copy picks the new version up the next time it opens.
 - All copies write their logs to the same `~/Library/Logs/Claude` folder.
 
+### ChatGPT
+
+OpenAI's desktop app, which is called ChatGPT or Codex depending on its version.
+
+- **Sign in once in each copy.** Each copy keeps its own account, chats and settings. A sign-in started in a copy ends in that copy: the result comes back to the app that asked over a local connection, not as a link.
+- **Each copy has its own Codex home.** ChatGPT keeps its account, its chats and its Codex settings in `~/.codex`. A copy keeps them in `Codex` inside its data folder, and downloads its tools there again the first time it opens. What you set up in `~/.codex`, `config.toml` for instance, isn't carried over: copy what a copy should have.
+- **Updates:** update the original ChatGPT. Each copy picks the new version up the next time it opens. Slab turns ChatGPT's own updater off inside a copy, because an update installed there would reopen the copy without Slab, with the original app's account and data.
+- **To keep a copy in the Dock, drag the shortcut there from the Finder**, as with Claude.
+- All copies write their logs to the same `~/Library/Logs/com.openai.codex` folder.
+- **A ChatGPT shortcut made with an earlier Slab never opened**: Slab took ChatGPT for a native app. Select the shortcut in Slab and click **Save**, or run `slab update`, and Slab switches it to the launch mode that works.
+
 ## How it works
 
 A shortcut is a small app bundle. Its executable is a launcher (`SlabLauncher`) that reads the shortcut's settings, prepares the data folder and then replaces itself with the original app's program (`execve`), so the app runs as usual in the same process.
@@ -110,6 +121,10 @@ So the copy is left exactly as it is:
 - The launcher makes a new copy when the original app has been updated, and removes the old one.
 
 The copy keeps the original app's bundle identifier, so the menu bar shows the original name.
+
+Slab tells these apps by what is inside them, not by the names of the pieces: Electron's or Chromium's framework, the helper app of the renderer processes, Chromium's resources, an `app.asar`, or the application class in `Info.plist`. ChatGPT, for one, is an Electron app whose framework and helpers are named after Codex.
+
+If a copy closes right after it opens, Slab says so instead of leaving you with an Open button that seems to do nothing.
 
 ### Links
 

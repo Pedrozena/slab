@@ -241,6 +241,9 @@ struct EditorView: View {
                 ? " Claude Code in this copy keeps its settings and history in the data folder instead of ~/.claude."
                 : " Claude Code in this copy shares ~/.claude with the original app."
         }
+        if target.isCodexDesktop, draft.dataMode == .chromiumProfile {
+            text += " Its Codex home, with the account, the chats and the settings, is in the data folder too, instead of ~/.codex."
+        }
         return text
     }
 
@@ -318,8 +321,13 @@ struct EditorView: View {
         let name = target.displayName
         let separated = draft.dataMode != .shared
         var result: [String] = []
-        if draft.isOutdated {
+        if draft.wasRepaired {
+            result.append("\(name) cannot run the way this shortcut was made, so it never opened. Slab has chosen “\(target.recommendedLaunchMode.title)” for it. Save to apply.")
+        } else if draft.isOutdated {
             result.append("This shortcut was made by another version of Slab. Save it to bring it up to date.")
+        }
+        if target.isCodexDesktop, separated {
+            result.append("Sign in once in each copy: each keeps its own account, chats and settings.")
         }
         if target.isClaudeDesktop, separated {
             result.append("Sign in once in each copy: each keeps its own account, chats and settings. Claude in Chrome pairs only with the original Claude app, because Claude turns pairing off when its data folder is moved.")

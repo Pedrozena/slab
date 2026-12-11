@@ -45,8 +45,11 @@ final class LaunchPlannerTests: FolderTestCase {
         XCTAssertEqual(plan.environmentOverrides["MallocNanoZone"], "0", "the app's LSEnvironment is applied")
         XCTAssertEqual(plan.environmentOverrides["FOO"], "bar")
         XCTAssertNil(plan.environmentOverrides["HOME"])
+        XCTAssertNil(plan.environmentOverrides["CODEX_HOME"], "only for OpenAI's app")
+        XCTAssertNil(plan.environmentOverrides["CODEX_ELECTRON_USER_DATA_PATH"])
         XCTAssertTrue(FileLinks.isDirectory(data.path + "/UserData"))
         XCTAssertTrue(FileLinks.isDirectory(data.path + "/ClaudeCode"))
+        XCTAssertFalse(FileLinks.exists(data.path + "/Codex"))
         XCTAssertTrue(
             FileLinks.isRegularFile(realHome.path + "/Library/Caches/\(config.bundleIdentifier).ShipIt"),
             "Squirrel cannot stage an update over the shortcut"
@@ -55,6 +58,52 @@ final class LaunchPlannerTests: FolderTestCase {
         let environment = plan.environment(base: ["PATH": "/usr/bin", "FOO": "old"])
         XCTAssertEqual(environment["FOO"], "bar")
         XCTAssertEqual(environment["PATH"], "/usr/bin")
+    }
+
+    /// ChatGPT sets its data folder itself, whatever --user-data-dir says, unless
+    /// CODEX_ELECTRON_USER_DATA_PATH names one, and keeps its account in its Codex home.
+    func testChatGPTGetsItsDataFolderAndItsOwnCodexHome() throws {
+        let chatGPT = try TargetApp(url: app("ChatGPT", bundleIdentifier: TargetApp.codexDesktopBundleIdentifier, files: ["Contents/Resources/app.asar"]))
+        let data = url("Data/ChatGPT 2").path
+        var config = config(name: "ChatGPT 2", target: chatGPT.url, targetBundleIdentifier: chatGPT.bundleIdentifier,
+                            launchMode: .clonedIdentity, dataMode: .chromiumProfile, dataPath: data)
+        let shortcut = ShortcutBundle(url: url("ChatGPT 2.app"))
+        let plan = try LaunchPlanner.plan(shortcut: shortcut, config: config, target: chatGPT, baseEnvironment: [:], realHome: realHome)
+        XCTAssertEqual(plan.arguments, ["--user-data-dir=\(data)/UserData"])
+        XCTAssertEqual(plan.environmentOverrides["CODEX_ELECTRON_USER_DATA_PATH"], data + "/UserData")
+        XCTAssertEqual(plan.environmentOverrides["CODEX_HOME"], data + "/Codex")
+        XCTAssertEqual(plan.environmentOverrides["CODEX_SPARKLE_ENABLED"], "false", "the copy inside the shortcut must not update itself")
+        XCTAssertNil(plan.environmentOverrides["HOME"])
+        XCTAssertTrue(FileLinks.isDirectory(data + "/UserData"))
+        let permissions = try FileManager.default.attributesOfItem(atPath: data + "/Codex")[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o700, "it holds the sign-in, as ~/.codex does")
+
+        // A variable of the shortcut's own still wins.
+        config.environment = [EnvironmentVariable(name: "CODEX_HOME", value: "/elsewhere")]
+        XCTAssertEqual(try LaunchPlanner.plan(shortcut: shortcut, config: config, target: chatGPT, baseEnvironment: [:], realHome: realHome).environmentOverrides["CODEX_HOME"], "/elsewhere")
+
+        config.environment = []
+        config.dataMode = .shared
+        let shared = try LaunchPlanner.plan(shortcut: shortcut, config: config, target: chatGPT, baseEnvironment: [:], realHome: realHome)
+        XCTAssertNil(shared.environmentOverrides["CODEX_HOME"], "no separation asked for")
+        XCTAssertNil(shared.environmentOverrides["CODEX_ELECTRON_USER_DATA_PATH"])
+        XCTAssertEqual(shared.arguments, [])
+        XCTAssertEqual(shared.environmentOverrides["CODEX_SPARKLE_ENABLED"], "false", "still a copy inside the shortcut")
+
+        // Run from its real place, it is the installed app: its update is everyone's.
+        config.launchMode = .originalIdentity
+        config.dataMode = .chromiumProfile
+        let original = try LaunchPlanner.plan(shortcut: shortcut, config: config, target: chatGPT, baseEnvironment: [:], realHome: realHome)
+        XCTAssertNil(original.environmentOverrides["CODEX_SPARKLE_ENABLED"])
+        XCTAssertEqual(original.environmentOverrides["CODEX_HOME"], data + "/Codex")
+
+        // Other apps get none of this.
+        let other = try TargetApp(url: app("Other", bundleIdentifier: "com.example.other", files: ["Contents/Resources/app.asar"]))
+        var otherConfig = self.config(name: "Other 2", target: other.url, targetBundleIdentifier: other.bundleIdentifier,
+                                      launchMode: .clonedIdentity, dataMode: .chromiumProfile, dataPath: url("Data/Other 2").path)
+        otherConfig.environment = []
+        let otherPlan = try LaunchPlanner.plan(shortcut: ShortcutBundle(url: url("Other 2.app")), config: otherConfig, target: other, baseEnvironment: [:], realHome: realHome)
+        XCTAssertTrue(otherPlan.environmentOverrides.keys.allSatisfy { !$0.hasPrefix("CODEX_") }, "\(otherPlan.environmentOverrides.keys.sorted())")
     }
 
     func testClaudeCodeCanBeShared() throws {
