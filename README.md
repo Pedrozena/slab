@@ -22,7 +22,7 @@ Requires macOS 13 or later.
 
 Slab is named after [Slab the Killer](https://bang-cardgame.fandom.com/wiki/Slab_The_Killer_(character)), my favourite character from **BANG!**: dodging one of his BANG! shots takes two Missed! cards.
 
-The icon shows two fanned cards. Slab is not affiliated with BANG!, its author or its publisher.
+Slab is not affiliated with BANG!, its author or its publisher.
 
 ## Install
 
