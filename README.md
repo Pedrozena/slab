@@ -10,8 +10,9 @@ Run two copies of a Mac app side by side, each signed in to a different account.
 Slab makes a shortcut app that opens another copy of an app with its own data: its own accounts, settings, history and caches. It's built for **Claude Desktop**: keep a personal and a work account open at the same time, each with its own chats and its own Claude Code settings. Other apps built on Electron or Chromium (Slack, Discord, VS Code, Cursor, Chrome...) get the same treatment, and Firefox and most native apps are supported too.
 
 - One click: “Make a Second Claude” sets everything up.
-- Each shortcut gets the original icon with a colored label, so you can tell the copies apart in the Finder, Launchpad and Spotlight.
-- Nothing of the original app is copied or modified. A shortcut holds a small launcher and its icon, and always runs the app you have installed, updates included.
+- Each shortcut gets its own icon: the original one with a colored label, recolored if you like, or any picture you choose. You can tell the copies apart in the Finder, Launchpad, Spotlight and the Dock.
+- The original app is never modified. A shortcut holds a small launcher and its icon, and always runs the version of the app you have installed, updates included.
+- Links for the app, such as the sign-in link your browser sends back, go to the copy you used last, not always to the original app.
 - A command line interface for scripts.
 - Free and open source, under the MIT license.
 
@@ -38,19 +39,28 @@ Then move `build/Slab.app` to your Applications folder and open it. The build is
 ## Use
 
 1. Open Slab and click **Make a Second Claude**, or pick any other app (you can also drop an app on the window).
-2. Change the name and the label if you like, then click **Create Shortcut**. The shortcut goes to `/Applications`, or to `~/Applications` when `/Applications` isn't writable.
+2. Change the name, the label and the icon if you like, then click **Create Shortcut**. The shortcut goes to `/Applications`, or to `~/Applications` when `/Applications` isn't writable.
 3. Open the shortcut and sign in to the other account there.
 
 Each shortcut keeps its data in `~/Library/Application Support/Slab/Data/<name>` (you can pick another folder). Deleting a shortcut from Slab can move its data folder to the Trash too.
 
+A shortcut carries its own copy of Slab's launcher. After you update Slab, select each shortcut and click **Save** (Slab says when a shortcut was made by another version), or run `slab update`.
+
+### The icon
+
+- **Icon label**: a short text on a colored pill across the bottom of the icon.
+- **Icon picture**: an image file, or another app's icon, instead of the original app's icon.
+- **Recolor the icon**: gives the picture the hue of a color you pick and keeps its light and dark areas, so a second Claude can be green or blue.
+
 ### Claude Desktop
 
 - **Sign in once in each copy.** Each copy keeps its own account, chats and settings.
-- **Sign in while the original Claude and the other copies are closed.** The browser hands the sign-in link to whichever Claude macOS picks.
-- **Open the original Claude first.** macOS treats a running copy as Claude itself, so while a copy is open, clicking Claude in the Dock brings the copy forward. To start the original anyway, run `open -n -a Claude` in Terminal.
+- **Sign in from the copy itself, with the other Claude open or not.** A sign-in started in a copy ends in that copy, and while a copy is open Claude's links (`claude://…`) go to the Claude you used last. See [Links](#links).
+- **Each copy has its own Dock icon**, with the shortcut's icon and name, and the original Claude opens and quits on its own.
+- **To keep a copy in the Dock, drag the shortcut there from the Finder.** Keep in Dock on the running icon pins the copy of Claude inside the shortcut, which opens with the original Claude's data.
 - **Claude Code has separate settings per copy.** Claude Code inside a copy keeps its settings and history in the copy's data folder instead of `~/.claude`. You can turn this off per shortcut.
 - **Claude in Chrome stays paired with the original Claude only.**
-- **Updates:** every copy runs the installed Claude, so an update applies to all of them. Quit and reopen each copy after updating.
+- **Updates:** update the original Claude. Each copy picks the new version up the next time it opens.
 - All copies write their logs to the same `~/Library/Logs/Claude` folder.
 
 ## How it works
@@ -73,10 +83,42 @@ The private home links every item of your real home back in, so your files, SSH 
 ### Launch modes
 
 - **Own Dock icon** (default for native apps): the shortcut contains links to the original app's files and runs its program from inside the shortcut, so macOS sees a separate app with its own name, icon and bundle identifier. The original app can open and quit on its own.
-- **Run as the original app** (default for Electron, Chromium and Firefox apps): the launcher runs the original program from its real location. The Dock shows the copy with the original icon.
+- **Own Dock icon, from a copy of the app** (default for Electron and Chromium apps): the shortcut keeps an untouched copy of the original app in `Contents/Clone` and runs it. See below.
+- **Run as the original app** (default for Firefox apps): the launcher runs the original program from its real location. The Dock shows the copy with the original icon, and while it is open, clicking the original app in the Dock brings the copy forward.
 - **New instance through macOS**: asks macOS for one more instance of the app (`open -n`) and quits.
 
-Electron and Chromium apps can't use **Own Dock icon**: their helper processes (GPU, network, renderers) live inside the original app, Chromium's sandbox only lets them read the bundle the app was started from, and from inside a shortcut they crash at launch. Slab refuses that combination. Firefox-based apps haven't been tested in that mode.
+### Electron and Chromium apps
+
+These apps can't use the links of **Own Dock icon**. Chromium starts its helper processes (GPU, network, renderers) from the bundle its executable really is in, which is the original app, while its sandbox only lets them read the bundle macOS says the app was started from, which is the shortcut. The helpers can't read their own files and crash at launch. Slab refuses that combination.
+
+Changing a copy of the app doesn't work either: with another name or bundle identifier in its `Info.plist`, the code signature no longer matches and macOS refuses to start it.
+
+So the copy is left exactly as it is:
+
+- On APFS it is a clone: it shares its disk blocks with the original app and takes no space of its own. (When the shortcut and the app are on different disks, it is a full copy.)
+- Its signature stays valid, so macOS starts it without asking, and it keeps the original app's keychain items and privacy permissions.
+- It sits at another path, which is enough for macOS to treat it as another app, with its own Dock icon.
+- Its icon is a Finder custom icon (the kind you paste into a Get Info window), which is not part of the signature, and its file name is the shortcut's name. The Dock shows both.
+- The launcher makes a new copy when the original app has been updated, and removes the old one.
+
+The copy keeps the original app's bundle identifier, so the menu bar shows the original name.
+
+### Links
+
+macOS picks the app for a link such as `claude://…` by bundle identifier. Every copy has the original app's identifier, and macOS hands such links to the original app, starting it when it isn't open. A sign-in that a copy sent to your browser would come back to the wrong app.
+
+So while a copy is open, a small background app stands in as the handler of the app's own link schemes. It is named after the app, **Claude via Slab** for instance, and kept in `~/Library/Application Support/Slab/Links`. Your browser shows that name when it asks whether to open a link.
+
+- It passes each link to the copy, or the original app, that you used last: the one you last brought to the front.
+- Apps claim their links again every time they start, so it checks once a second and takes them back.
+- When the last copy quits, it gives the links back to the original app and quits too. If it is ever stopped before that, the next link starts it again.
+- It only handles the app's own schemes, never `https`, `mailto` or other shared ones, and it leaves a scheme alone when you have chosen another app for it.
+
+While it stands in, the original app isn't the registered handler of its own links either, and some apps act on that. Claude, for one, then signs in without a link: it opens a macOS sign-in session, a window from your browser that hands the result straight back to the Claude that asked.
+
+Claude's log, `~/Library/Logs/Claude/main.log`, says which way a sign-in went: `[Auth] Not the claude:// handler; keeping ASWebAuth` for the sign-in session, `[Auth] Using system browser` when the result comes back as a link.
+
+To turn this off for a shortcut, clear **Send the app's links to the copy used last** under Advanced, or create it with `--no-link-handler`. Its links then always open in the original app.
 
 ## Command line
 
@@ -84,17 +126,20 @@ Slab's executable also works as a command line tool:
 
 ```bash
 alias slab=/Applications/Slab.app/Contents/MacOS/Slab
-slab create --app /Applications/Claude.app --name "Claude Work" --badge Work --badge-color "#0090FF"
+slab create --app /Applications/Claude.app --name "Claude Work" --badge Work --badge-color "#0090FF" --icon-tint "#30A46C"
 slab list
+slab update                 # after updating Slab: rebuild every shortcut with the new launcher
 slab remove "Claude Work" --delete-data
 ```
 
-Run `slab help` for every option: launch and data modes, the data folder, extra arguments and environment variables, private home items, and where to save the shortcut.
+Run `slab help` for every option: the icon's picture and color, launch and data modes, the data folder, extra arguments and environment variables, private home items, and where to save the shortcut.
 
 ## Limitations
 
 - Apps that run in the App Sandbox (most Mac App Store apps) keep their data in a container macOS chooses, so it can't be separated.
 - In **Run as the original app** mode, macOS treats the copy as the original app: same Dock icon, and links meant for the app open in whichever copy macOS picks.
+- In **Own Dock icon, from a copy of the app** mode, the copy inside the shortcut is a whole app. Opened on its own (for example after Keep in Dock on its running icon) it uses the original app's data, not the shortcut's.
+- In that mode, a link goes to the copy you used last, which is a guess. If you switch to another copy before the link arrives, it lands there: go back to the right copy and open the link again.
 - macOS may ignore a separate home folder in **New instance through macOS** mode.
 - Slab isn't notarized. Builds you make yourself open without warnings.
 
@@ -105,7 +150,9 @@ Run `slab help` for every option: launch and data modes, the data folder, extra 
 | `/Applications/<name>.app` | The shortcut |
 | `~/Library/Application Support/Slab/Data/<name>` | The copy's data |
 | `~/Library/Application Support/Slab/shortcuts.json` | Where Slab remembers shortcuts saved outside the Applications folders |
+| `~/Library/Application Support/Slab/Links/<app's bundle identifier>` | The link handler of each app that has a copy, such as **Claude via Slab**. Slab removes it with the app's last shortcut |
 | `~/Library/Logs/Slab/launcher.log` | What the launcher did at each launch (names of variables only, never their values) |
+| `~/Library/Logs/Slab/links.log` | Which copy each link was passed to (the link's scheme only, never the link) |
 
 ## Development
 
@@ -120,6 +167,7 @@ ZIP=1 scripts/build-app.sh  # also build/Slab-<version>.zip
 
 - `Sources/SlabKit`: shortcut format, launch planning, home mirroring. Foundation only, shared by the app and the launcher.
 - `Sources/SlabLauncher`: the executable inside every shortcut.
+- `Sources/SlabLinks`: the link handler's program, carried by the shortcuts that run a copy of their app.
 - `Sources/SlabApp`: the SwiftUI app and the command line interface.
 - `Tests/SlabKitTests`: unit tests.
 

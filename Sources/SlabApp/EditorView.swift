@@ -29,7 +29,7 @@ struct EditorView: View {
         }
         .navigationTitle(draft.original?.config.name ?? "New Shortcut")
         .onAppear {
-            showsAdvanced = !draft.argumentsText.isEmpty || !draft.environmentText.isEmpty || draft.handlesLinks
+            showsAdvanced = !draft.argumentsText.isEmpty || !draft.environmentText.isEmpty || draft.handlesLinks || !draft.routesLinks
         }
         .confirmationDialog(
             "Delete “\(draft.original?.config.name ?? "")”?",
@@ -109,12 +109,40 @@ struct EditorView: View {
             )
             LabeledContent("Label color") {
                 HStack(spacing: 9) {
-                    ForEach(ShortcutDraft.swatches, id: \.self) { swatch($0) }
+                    ForEach(ShortcutDraft.swatches, id: \.self) { swatch($0, selection: $draft.badgeColor) }
                     ColorPicker("Custom color", selection: $draft.badgeColor, supportsOpacity: false)
                         .labelsHidden()
                 }
             }
             .disabled(draft.badge == nil)
+            LabeledContent("Icon picture") {
+                HStack(spacing: 8) {
+                    Text(draft.iconImagePath.isEmpty
+                        ? "\(draft.target?.displayName ?? "The app")'s icon"
+                        : URL(fileURLWithPath: draft.iconImagePath).lastPathComponent)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(draft.iconImagePath)
+                    if !draft.iconImagePath.isEmpty {
+                        Button("Reset") { draft.clearIconImage() }
+                    }
+                    Button("Choose…") {
+                        if let url = Panels.chooseIconPicture(), !draft.setIconImage(url) {
+                            store.alert = AlertInfo(title: "No picture could be read from “\(url.lastPathComponent)”", message: "Choose an image file, such as a PNG, or an app to use its icon.")
+                        }
+                    }
+                }
+            }
+            Toggle("Recolor the icon", isOn: $draft.tintsIcon)
+            if draft.tintsIcon {
+                LabeledContent("Icon color") {
+                    HStack(spacing: 9) {
+                        ForEach(ShortcutDraft.swatches, id: \.self) { swatch($0, selection: $draft.tintColor) }
+                        ColorPicker("Custom color", selection: $draft.tintColor, supportsOpacity: false)
+                            .labelsHidden()
+                    }
+                }
+            }
             LabeledContent("Save in") {
                 HStack(spacing: 8) {
                     Text(Slab.abbreviate(draft.location.path))
@@ -130,10 +158,10 @@ struct EditorView: View {
         }
     }
 
-    private func swatch(_ hex: String) -> some View {
-        let selected = draft.badgeColor.hexString == hex
+    private func swatch(_ hex: String, selection: Binding<Color>) -> some View {
+        let selected = selection.wrappedValue.hexString == hex
         return Button {
-            draft.badgeColor = Color(hex: hex)
+            selection.wrappedValue = Color(hex: hex)
         } label: {
             Circle()
                 .fill(Color(hex: hex))
@@ -252,11 +280,21 @@ struct EditorView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Toggle("Open \(draft.target?.displayName ?? "the app")'s links and files in this shortcut", isOn: $draft.handlesLinks)
-                    .disabled(draft.launchMode != .ownIdentity)
-                Text("When off, links and documents keep opening in the original app. Only for the Own Dock icon mode.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if draft.launchMode == .clonedIdentity {
+                    let name = draft.target?.displayName ?? "the app"
+                    Toggle("Send \(name)'s links to the copy used last", isOn: $draft.routesLinks)
+                        .disabled(draft.target.map { LinkRouter.schemes(of: $0).isEmpty } ?? true)
+                    Text("While a copy is open, a small helper, “\(name) via Slab”, receives \(name)'s links, such as sign-in links from your browser, and passes each one to the \(name) you used last. When off, they always open in the original \(name).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Toggle("Open \(draft.target?.displayName ?? "the app")'s links and files in this shortcut", isOn: $draft.handlesLinks)
+                        .disabled(draft.launchMode != .ownIdentity)
+                    Text("When off, links and documents keep opening in the original app. Only for the Own Dock icon mode.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -280,17 +318,27 @@ struct EditorView: View {
         let name = target.displayName
         let separated = draft.dataMode != .shared
         var result: [String] = []
+        if draft.isOutdated {
+            result.append("This shortcut was made by another version of Slab. Save it to bring it up to date.")
+        }
         if target.isClaudeDesktop, separated {
             result.append("Sign in once in each copy: each keeps its own account, chats and settings. Claude in Chrome pairs only with the original Claude app, because Claude turns pairing off when its data folder is moved.")
         }
-        if draft.launchMode != .ownIdentity {
+        if draft.launchMode == .clonedIdentity {
+            result.append("To keep this copy in the Dock, drag the shortcut there from the Finder. Keep in Dock on the running icon pins the copy of \(name) inside the shortcut, which opens with \(name)'s own data.")
+            if !LinkRouter.schemes(of: target).isEmpty {
+                result.append(draft.routesLinks
+                    ? "While this copy is open, links for \(name), such as sign-in links from your browser, go to the \(name) you used last: this copy, another copy, or the original."
+                    : "Links for \(name), such as sign-in links from your browser, always open in the original \(name), never in this copy.")
+            }
+        } else if draft.launchMode != .ownIdentity {
             result.append("While this copy is open, macOS treats it as \(name): clicking \(name) in the Dock or the Finder brings this copy forward. Open \(name) before this copy, or start it at any time with open -n -a \"\(name)\" in Terminal.")
             if separated, !target.urlSchemes.isEmpty {
                 result.append("Links for \(name), such as sign-in links from your browser, open in whichever copy macOS picks. Sign in to this copy while the other copies of \(name) are closed.")
             }
         }
         if target.usesSquirrel || target.usesSparkle {
-            result.append(draft.launchMode == .ownIdentity
+            result.append(draft.launchMode == .ownIdentity || draft.launchMode == .clonedIdentity
                 ? "Update \(name) from the original app. The shortcut uses the new version the next time it opens."
                 : "Every copy runs the installed \(name), so an update applies to all of them. After an update, quit and reopen each copy.")
         }
@@ -312,7 +360,7 @@ struct EditorView: View {
                 }
                 Button("Save") { store.save(draft) }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!draft.problems.isEmpty || !draft.hasChanges)
+                    .disabled(!draft.canSave)
             } else {
                 Button("Cancel") { store.cancelNew() }
                 Spacer()
@@ -326,8 +374,7 @@ struct EditorView: View {
     }
 
     private var previewIcon: NSImage {
-        guard let base = draft.baseIcon else { return NSWorkspace.shared.icon(for: .application) }
-        return IconRenderer.image(base: base, badge: draft.badge, pixels: 256)
+        draft.previewIcon() ?? NSWorkspace.shared.icon(for: .application)
     }
 }
 

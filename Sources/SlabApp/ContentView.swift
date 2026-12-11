@@ -225,6 +225,18 @@ enum Panels {
         return panel.runModal() == .OK ? panel.url : nil
     }
 
+    /// An image file, or an app to take the icon of.
+    @MainActor
+    static func chooseIconPicture() -> URL? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image, .application]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "Choose an image, or an app to use its icon."
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
     @MainActor
     static func chooseFolder(message: String, startingAt start: URL?) -> URL? {
         let panel = NSOpenPanel()

@@ -128,6 +128,11 @@ public enum LaunchPlanner {
                 arguments: arguments,
                 environmentOverrides: overrides
             )
+        case .clonedIdentity:
+            // The copy is the original app at another path: same bundle identifier, same signature.
+            if let identifier = target.bundleIdentifier { overrides["__CFBundleIdentifier"] = identifier }
+            let clone = TargetApp.executableURL(ofAppAt: AppClone.appURL(shortcut: shortcut, config: config, target: target), named: target.executableName)
+            return LaunchPlan(kind: .exec, executablePath: clone.path, arguments: arguments, environmentOverrides: overrides)
         case .originalIdentity:
             if let identifier = target.bundleIdentifier { overrides["__CFBundleIdentifier"] = identifier }
             return LaunchPlan(kind: .exec, executablePath: target.executableURL.path, arguments: arguments, environmentOverrides: overrides)

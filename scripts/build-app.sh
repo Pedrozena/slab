@@ -27,13 +27,16 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 cp "$BIN_DIR/Slab" "$APP/Contents/MacOS/Slab"
 # Copied into every shortcut as its executable.
 cp "$BIN_DIR/SlabLauncher" "$APP/Contents/Helpers/SlabLauncher"
+# Copied into the shortcuts that run a copy of their app; it becomes the "<App> via Slab" link handler.
+cp "$BIN_DIR/SlabLinks" "$APP/Contents/Helpers/SlabLinks"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" Resources/Info.plist > "$APP/Contents/Info.plist"
 "$APP/Contents/MacOS/Slab" render-app-icon "$APP/Contents/Resources/AppIcon.icns"
 
 sign_flags=(--force --options runtime --sign "$SIGN_IDENTITY")
 if [ "$SIGN_IDENTITY" != "-" ]; then sign_flags+=(--timestamp); fi
-# The launcher is signed on its own first, because shortcuts carry a copy of it.
+# The helpers are signed on their own first, because shortcuts carry copies of them.
 codesign "${sign_flags[@]}" --identifier io.github.pedrozena.SlabLauncher "$APP/Contents/Helpers/SlabLauncher"
+codesign "${sign_flags[@]}" --identifier io.github.pedrozena.SlabLinks "$APP/Contents/Helpers/SlabLinks"
 codesign "${sign_flags[@]}" "$APP"
 codesign --verify --strict --deep "$APP"
 

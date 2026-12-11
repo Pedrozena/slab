@@ -2,14 +2,63 @@ import AppKit
 import SlabKit
 import SwiftUI
 
-/// Draws shortcut icons: the original app's icon with a label on top.
+/// Draws shortcut icons: the original app's icon, or another picture, optionally recolored,
+/// with a label on top.
 enum IconRenderer {
     static func baseIcon(for appURL: URL) -> NSImage {
-        NSWorkspace.shared.icon(forFile: appURL.path)
+        fileIcon(appURL.path)
     }
 
-    /// Renders `base` plus `badge` into a square bitmap `pixels` wide.
-    static func render(base: NSImage, badge: Badge?, pixels: Int) -> NSBitmapImageRep? {
+    /// The icon the Finder shows for the file at `path`.
+    ///
+    /// macOS draws the icon of an app it has not shown lately in the background, and hands out a
+    /// placeholder (an empty tile with a dashed edge) until it is done. This waits for the real one.
+    static func fileIcon(_ path: String, patience: TimeInterval = 2) -> NSImage {
+        var icon = NSWorkspace.shared.icon(forFile: path)
+        let deadline = Date().addingTimeInterval(patience)
+        while isPlaceholder(icon), Date() < deadline {
+            usleep(50_000)
+            icon = NSWorkspace.shared.icon(forFile: path)
+        }
+        return icon
+    }
+
+    /// Whether `icon` looks like the placeholder: nothing but light grays around a nearly white
+    /// middle. Checked at full size, because the small sizes of an icon are ready before the large ones.
+    static func isPlaceholder(_ icon: NSImage) -> Bool {
+        let side = 1024, step = 64
+        guard let rep = render(base: icon, badge: nil, pixels: side),
+              let middle = rep.colorAt(x: side / 2, y: side / 2),
+              middle.alphaComponent > 0.9, middle.redComponent > 0.9 else { return false }
+        for y in stride(from: step / 2, to: side, by: step) {
+            for x in stride(from: step / 2, to: side, by: step) {
+                // Only solid pixels: the bitmap is premultiplied, so soft edges read darker than they are.
+                guard let color = rep.colorAt(x: x, y: y), color.alphaComponent > 0.95 else { continue }
+                let parts = [color.redComponent, color.greenComponent, color.blueComponent]
+                if parts.max()! - parts.min()! > 0.02 || parts.min()! < 0.75 { return false }
+            }
+        }
+        return true
+    }
+
+    /// The picture at `path`: an image file, or the icon of an app. Nil if it cannot be read.
+    static func customImage(at path: String) -> NSImage? {
+        let expanded = Slab.expandTilde(path)
+        guard FileManager.default.fileExists(atPath: expanded) else { return nil }
+        if FileLinks.isDirectory(expanded) || expanded.hasSuffix(".app") {
+            return fileIcon(expanded)
+        }
+        guard let image = NSImage(contentsOfFile: expanded), image.isValid, image.size.width > 0, image.size.height > 0 else { return nil }
+        return image
+    }
+
+    /// The picture a shortcut's icon starts from: the one `style` names, or the app's icon.
+    static func baseIcon(for appURL: URL, style: IconStyle?) -> NSImage {
+        style?.imagePath.flatMap(customImage(at:)) ?? baseIcon(for: appURL)
+    }
+
+    /// Renders `base`, recolored as `style` says, plus `badge` into a square bitmap `pixels` wide.
+    static func render(base: NSImage, style: IconStyle? = nil, badge: Badge?, pixels: Int) -> NSBitmapImageRep? {
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
@@ -21,7 +70,26 @@ enum IconRenderer {
         NSGraphicsContext.current = context
         context.imageInterpolation = .high
         let rect = NSRect(x: 0, y: 0, width: pixels, height: pixels)
-        base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        // Pictures that are not square are fitted, not stretched.
+        var frame = rect
+        if base.size.width > 0, base.size.height > 0, abs(base.size.width - base.size.height) > 0.5 {
+            let scale = min(rect.width / base.size.width, rect.height / base.size.height)
+            let size = NSSize(width: base.size.width * scale, height: base.size.height * scale)
+            frame = NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
+        }
+        let hints: [NSImageRep.HintKey: Any] = [.interpolation: NSImageInterpolation.high.rawValue]
+        base.draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: hints)
+        if let tint = style?.tintColor.flatMap(NSColor.init(hex:)) {
+            // The tint's hue and saturation over the picture's own light and dark, then the
+            // picture's shape cut back out of the filled square.
+            let cg = context.cgContext
+            cg.saveGState()
+            cg.setBlendMode(.color)
+            cg.setFillColor(tint.cgColor)
+            cg.fill(rect)
+            cg.restoreGState()
+            base.draw(in: frame, from: .zero, operation: .destinationIn, fraction: 1, respectFlipped: true, hints: hints)
+        }
         if let badge, !badge.text.trimmingCharacters(in: .whitespaces).isEmpty {
             drawBadge(badge, in: rect)
         }
@@ -29,9 +97,9 @@ enum IconRenderer {
         return rep
     }
 
-    static func image(base: NSImage, badge: Badge?, pixels: Int = 256) -> NSImage {
+    static func image(base: NSImage, style: IconStyle? = nil, badge: Badge?, pixels: Int = 256) -> NSImage {
         let image = NSImage(size: NSSize(width: pixels, height: pixels))
-        if let rep = render(base: base, badge: badge, pixels: pixels) { image.addRepresentation(rep) }
+        if let rep = render(base: base, style: style, badge: badge, pixels: pixels) { image.addRepresentation(rep) }
         return image
     }
 
@@ -124,9 +192,9 @@ enum ICNSWriter {
         return file
     }
 
-    static func shortcutIcon(appURL: URL, badge: Badge?) -> Data? {
-        let base = IconRenderer.baseIcon(for: appURL)
-        return data { IconRenderer.render(base: base, badge: badge, pixels: $0) }
+    static func shortcutIcon(appURL: URL, style: IconStyle? = nil, badge: Badge?) -> Data? {
+        let base = IconRenderer.baseIcon(for: appURL, style: style)
+        return data { IconRenderer.render(base: base, style: style, badge: badge, pixels: $0) }
     }
 }
 

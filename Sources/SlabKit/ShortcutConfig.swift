@@ -6,6 +6,10 @@ public enum LaunchMode: String, Codable, CaseIterable, Identifiable, Sendable {
     /// treats the running app as the shortcut: its own Dock icon, name and bundle identifier.
     /// Not for Chromium-based apps; see `TargetApp.launchProblem(_:)`.
     case ownIdentity
+    /// The shortcut keeps an untouched copy of the original app (an APFS clone, see `AppClone`) and
+    /// runs that. macOS treats the copy as an app of its own, with its own Dock icon, while its
+    /// code signature stays the original one. This is how Chromium-based apps get a Dock icon.
+    case clonedIdentity
     /// The original executable runs from its real path. macOS shows it as the original app,
     /// and while it runs, opening the original app brings this instance forward.
     /// Copies are told apart by their data folder; see `ShortcutConfig.opened(_:)`.
@@ -18,6 +22,7 @@ public enum LaunchMode: String, Codable, CaseIterable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .ownIdentity: return "Own Dock icon"
+        case .clonedIdentity: return "Own Dock icon, from a copy of the app"
         case .originalIdentity: return "Run as the original app"
         case .launchServices: return "New instance through macOS"
         }
@@ -27,8 +32,10 @@ public enum LaunchMode: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .ownIdentity:
             return "Runs the original app from inside the shortcut, so the copy gets its own Dock icon and name, and the original app opens and quits on its own. Works with most native apps, not with Electron or Chromium apps."
+        case .clonedIdentity:
+            return "Keeps an untouched copy of the original app inside the shortcut and runs it, so the copy gets its own Dock icon, with the shortcut's icon and name, and the original app opens and quits on its own. The copy takes no extra disk space on the same APFS volume and is made again when the app updates. Works with Electron and Chromium apps, Claude included."
         case .originalIdentity:
-            return "Runs the original program directly. The Dock shows the copy with the original icon, and while the copy is open, opening the original app from the Dock brings the copy forward instead. Electron and Chromium apps, Claude included, work this way."
+            return "Runs the original program directly. The Dock shows the copy with the original icon, and while the copy is open, opening the original app from the Dock brings the copy forward instead. Works with every app."
         case .launchServices:
             return "Asks macOS to open one more instance of the original app (like open -n), then the shortcut quits. The Dock behaves as with “Run as the original app”, and macOS may ignore a separate home folder."
         }
@@ -84,6 +91,21 @@ public struct Badge: Codable, Hashable, Sendable {
     }
 }
 
+/// Changes to the picture under the label of a shortcut's icon.
+public struct IconStyle: Codable, Hashable, Sendable {
+    /// An image file, or an app whose icon is used, instead of the original app's icon. May start with `~`.
+    public var imagePath: String?
+    /// `#RRGGBB`. Recolors the icon with this color's hue, keeping its light and dark areas.
+    public var tintColor: String?
+
+    public init(imagePath: String? = nil, tintColor: String? = nil) {
+        self.imagePath = imagePath
+        self.tintColor = tintColor
+    }
+
+    public var isEmpty: Bool { imagePath == nil && tintColor == nil }
+}
+
 /// Everything the launcher needs, stored inside the shortcut as `Contents/Resources/slab-shortcut.plist`.
 public struct ShortcutConfig: Codable, Hashable, Sendable {
     public static let currentFormat = 1
@@ -114,6 +136,10 @@ public struct ShortcutConfig: Codable, Hashable, Sendable {
     /// Separate home folder only: names in the real home that are never linked into the private one.
     public var privateHomeItems: [String]
     public var badge: Badge?
+    public var icon: IconStyle?
+    /// Copy mode only: while this copy is open, the app's links go through Slab's link handler,
+    /// which passes each one to the copy used last. See `LinkRouter`.
+    public var routesLinks: Bool
 
     public init(
         id: String = UUID().uuidString,
@@ -129,7 +155,9 @@ public struct ShortcutConfig: Codable, Hashable, Sendable {
         environment: [EnvironmentVariable] = [],
         handlesLinksAndDocuments: Bool = false,
         privateHomeItems: [String] = [],
-        badge: Badge? = nil
+        badge: Badge? = nil,
+        icon: IconStyle? = nil,
+        routesLinks: Bool = true
     ) {
         self.format = Self.currentFormat
         self.id = id
@@ -146,11 +174,13 @@ public struct ShortcutConfig: Codable, Hashable, Sendable {
         self.handlesLinksAndDocuments = handlesLinksAndDocuments
         self.privateHomeItems = privateHomeItems
         self.badge = badge
+        self.icon = icon
+        self.routesLinks = routesLinks
     }
 
     enum CodingKeys: String, CodingKey {
         case format, id, name, bundleIdentifier, targetPath, targetBundleIdentifier, launchMode, dataMode,
-             dataPath, separateClaudeCode, arguments, environment, handlesLinksAndDocuments, privateHomeItems, badge
+             dataPath, separateClaudeCode, arguments, environment, handlesLinksAndDocuments, privateHomeItems, badge, icon, routesLinks
     }
 
     // Missing keys fall back to defaults, so older or hand-edited files still load.
@@ -171,6 +201,8 @@ public struct ShortcutConfig: Codable, Hashable, Sendable {
         handlesLinksAndDocuments = try c.decodeIfPresent(Bool.self, forKey: .handlesLinksAndDocuments) ?? false
         privateHomeItems = try c.decodeIfPresent([String].self, forKey: .privateHomeItems) ?? []
         badge = try c.decodeIfPresent(Badge.self, forKey: .badge)
+        icon = try c.decodeIfPresent(IconStyle.self, forKey: .icon)
+        routesLinks = try c.decodeIfPresent(Bool.self, forKey: .routesLinks) ?? true
     }
 
     /// The data folder with `~` expanded.

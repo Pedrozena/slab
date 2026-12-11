@@ -16,21 +16,7 @@ func showAlert(_ title: String, _ message: String) {
 }
 
 func log(_ message: String) {
-    let folder = Slab.logsDirectory
-    let file = folder.appendingPathComponent("launcher.log")
-    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    if let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber, size.intValue > 1_000_000 {
-        try? FileManager.default.removeItem(at: file)
-    }
-    let stamp = ISO8601DateFormatter().string(from: Date())
-    let line = Data("\(stamp) [\(getpid())] \(message)\n".utf8)
-    if let handle = FileHandle(forWritingAtPath: file.path) {
-        handle.seekToEndOfFile()
-        handle.write(line)
-        try? handle.close()
-    } else {
-        FileManager.default.createFile(atPath: file.path, contents: line)
-    }
+    SlabLog.write(message, to: "launcher.log")
 }
 
 func fail(_ title: String, _ message: String) -> Never {
@@ -69,6 +55,14 @@ let plan: LaunchPlan
 do {
     if config.launchMode == .ownIdentity {
         try BundleMirror.sync(shortcut: shortcut, config: config, target: target)
+    }
+    if config.launchMode == .clonedIdentity {
+        try AppClone.prepare(shortcut: shortcut, config: config, target: target)
+        // Without the link handler the copy still runs; its links then open in the original app.
+        if config.routesLinks, !LinkRouter.schemes(of: target).isEmpty,
+           LinkRouter.startHandler(shortcut: shortcut, target: target) == nil {
+            log("\(config.name): the link handler could not be started, so links will open in \(target.displayName)")
+        }
     }
     plan = try LaunchPlanner.plan(
         shortcut: shortcut,
