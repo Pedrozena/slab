@@ -51,11 +51,14 @@ enum CLI {
             case "update": return try update(args)
             case "remove": return try remove(args)
             case "render-app-icon":
-                guard let path = args.first, let data = AppIconArt.icnsData() else {
-                    print("Usage: Slab render-app-icon <output.icns>")
+                guard args.count == 2 else {
+                    print("Usage: Slab render-app-icon <artwork> <output.icns>")
                     return 2
                 }
-                try data.write(to: URL(fileURLWithPath: path))
+                guard let data = AppIconArt.icnsData(artwork: URL(fileURLWithPath: args[0])) else {
+                    throw SlabError.invalidInput("Can't read the picture at \(args[0]).")
+                }
+                try data.write(to: URL(fileURLWithPath: args[1]))
                 return 0
             default:
                 print(usage, terminator: "")

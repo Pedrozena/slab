@@ -36,7 +36,7 @@ cp "$BIN_DIR/SlabLinks" "$APP/Contents/Helpers/SlabLinks"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" Resources/Info.plist > "$APP/Contents/Info.plist"
 plutil -insert SlabCommit -string "$COMMIT" "$APP/Contents/Info.plist"
 plutil -insert SlabSourcePath -string "$SOURCE_DIR" "$APP/Contents/Info.plist"
-"$APP/Contents/MacOS/Slab" render-app-icon "$APP/Contents/Resources/AppIcon.icns"
+"$APP/Contents/MacOS/Slab" render-app-icon Resources/AppIcon.jpg "$APP/Contents/Resources/AppIcon.icns"
 
 sign_flags=(--force --options runtime --sign "$SIGN_IDENTITY")
 if [ "$SIGN_IDENTITY" != "-" ]; then sign_flags+=(--timestamp); fi
