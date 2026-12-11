@@ -34,7 +34,15 @@ cd slab
 scripts/build-app.sh
 ```
 
-Then move `build/Slab.app` to your Applications folder and open it. The build is signed ad hoc for your own Mac. To share a build with others, sign it with a Developer ID and notarize it (see the top of `scripts/build-app.sh`).
+Then move `build/Slab.app` to your Applications folder and open it, or run `scripts/install.sh`, which builds Slab for your Mac and installs it in `/Applications` (`~/Applications` when `/Applications` isn't writable). The build is signed ad hoc for your own Mac. To share a build with others, sign it with a Developer ID and notarize it (see the top of `scripts/build-app.sh`).
+
+### Update
+
+Choose **Slab › Check for Updates…**, or run `scripts/update.sh` in your checkout. Slab compares the commit it was built from with `main` on GitHub and lists the changes it doesn't have yet. **Update** pulls `main`, builds and installs it in place of the installed Slab, and rebuilds your shortcuts with the new launcher (quit open copies first, or update them later with `slab update`).
+
+- The checkout must be on `main` with no uncommitted changes, so an update never touches your own work.
+- Slab remembers the checkout it was built from: if you move it, update from the new place with `scripts/update.sh`.
+- `scripts/update.sh --check` only lists the changes.
 
 ## Use
 
@@ -44,7 +52,7 @@ Then move `build/Slab.app` to your Applications folder and open it. The build is
 
 Each shortcut keeps its data in `~/Library/Application Support/Slab/Data/<name>` (you can pick another folder). Deleting a shortcut from Slab can move its data folder to the Trash too.
 
-A shortcut carries its own copy of Slab's launcher. After you update Slab, select each shortcut and click **Save** (Slab says when a shortcut was made by another version), or run `slab update`.
+A shortcut carries its own copy of Slab's launcher. Updating Slab with Check for Updates or the scripts rebuilds the shortcuts that aren't open; for the others, select each one and click **Save** (Slab says when a shortcut was made by another version), or run `slab update`.
 
 ### The icon
 
@@ -163,6 +171,8 @@ swift run Slab              # the app, without a bundle
 scripts/build-app.sh        # build/Slab.app, universal
 ARCHS=arm64 scripts/build-app.sh
 ZIP=1 scripts/build-app.sh  # also build/Slab-<version>.zip
+scripts/install.sh          # build for this Mac and install it
+scripts/update.sh --check   # what main on GitHub has that the installed Slab doesn't
 ```
 
 - `Sources/SlabKit`: shortcut format, launch planning, home mirroring. Foundation only, shared by the app and the launcher.

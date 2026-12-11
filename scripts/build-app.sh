@@ -14,6 +14,10 @@ BUILD_NUMBER="${BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 1)
 ARCHS="${ARCHS:-arm64 x86_64}"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 APP="build/Slab.app"
+# Recorded in Info.plist, so `scripts/update.sh` and Slab's Check for Updates know what is installed
+# and where its source is.
+COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
+SOURCE_DIR="$(pwd -P)"
 
 arch_flags=()
 for arch in $ARCHS; do arch_flags+=(--arch "$arch"); done
@@ -30,6 +34,8 @@ cp "$BIN_DIR/SlabLauncher" "$APP/Contents/Helpers/SlabLauncher"
 # Copied into the shortcuts that run a copy of their app; it becomes the "<App> via Slab" link handler.
 cp "$BIN_DIR/SlabLinks" "$APP/Contents/Helpers/SlabLinks"
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/$BUILD_NUMBER/" Resources/Info.plist > "$APP/Contents/Info.plist"
+plutil -insert SlabCommit -string "$COMMIT" "$APP/Contents/Info.plist"
+plutil -insert SlabSourcePath -string "$SOURCE_DIR" "$APP/Contents/Info.plist"
 "$APP/Contents/MacOS/Slab" render-app-icon "$APP/Contents/Resources/AppIcon.icns"
 
 sign_flags=(--force --options runtime --sign "$SIGN_IDENTITY")
