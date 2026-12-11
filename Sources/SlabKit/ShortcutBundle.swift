@@ -6,11 +6,13 @@ import Foundation
 /// Name.app/Contents/
 ///   Info.plist                    the original app's Info.plist with a new identity
 ///   MacOS/SlabLauncher          CFBundleExecutable: prepares data, then execs the app
+///   Helpers/SlabLinks             the link handler's program (copy mode only, see `LinkRouter`)
 ///   MacOS/<executable>            symlink to the original executable (own Dock icon mode)
 ///   Resources/slab-shortcut.plist
 ///   Resources/SlabIcon.icns
 ///   Resources/<everything else>   symlinks into the original app
 ///   Frameworks, Helpers, ...      symlinks into the original app
+///   Clone/<stamp>/<Name>.app      copy of the original app (copy mode only, see `AppClone`)
 /// ```
 public struct ShortcutBundle: Hashable, Sendable {
     public static let launcherName = "SlabLauncher"
@@ -35,6 +37,8 @@ public struct ShortcutBundle: Hashable, Sendable {
     public var configURL: URL { resources.appendingPathComponent(Self.configFileName) }
     public var iconURL: URL { resources.appendingPathComponent(Self.iconFileName) }
     public var launcherURL: URL { macOS.appendingPathComponent(Self.launcherName) }
+    public var clonesFolder: URL { contents.appendingPathComponent("Clone", isDirectory: true) }
+    public var linksHelperURL: URL { contents.appendingPathComponent("Helpers", isDirectory: true).appendingPathComponent(LinkRouter.helperName) }
 
     /// True when `url` is a bundle created by Slab.
     public static func isShortcut(_ url: URL) -> Bool {

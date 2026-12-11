@@ -128,6 +128,9 @@ final class ShortcutConfigTests: XCTestCase {
         config.environment = [EnvironmentVariable(name: "X", value: "1")]
         config.privateHomeItems = [".ssh"]
         config.badge = Badge(text: "Work", backgroundColor: "#0090FF")
+        config.icon = IconStyle(imagePath: "~/Pictures/icon.png", tintColor: "#30A46C")
+        config.launchMode = .clonedIdentity
+        config.routesLinks = false
         XCTAssertEqual(try ShortcutConfig.decode(config.encoded()), config)
     }
 
@@ -145,6 +148,8 @@ final class ShortcutConfigTests: XCTestCase {
         XCTAssertEqual(config.arguments, [])
         XCTAssertFalse(config.handlesLinksAndDocuments)
         XCTAssertNil(config.badge)
+        XCTAssertNil(config.icon)
+        XCTAssertTrue(config.routesLinks, "shortcuts made before the link handler get it too")
     }
 
     func testDataURLExpandsTilde() {

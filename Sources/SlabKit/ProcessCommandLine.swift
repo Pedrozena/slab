@@ -72,19 +72,36 @@ public enum RunningProcesses {
         guard !paths.isEmpty else { return [:] }
         var wanted: [String: String] = [:]
         for path in paths { wanted[canonicalPath(path)] = path }
+        var result: [String: [pid_t]] = [:]
+        for (pid, executable) in executables() {
+            guard let path = wanted[executable] else { continue }
+            result[path, default: []].append(pid)
+        }
+        for path in result.keys { result[path]?.sort() }
+        return result
+    }
+
+    /// The executable of every process the kernel lets this one see, by its real path.
+    static func executables() -> [pid_t: String] {
         let capacity = proc_listallpids(nil, 0)
         guard capacity > 0 else { return [:] }
         var pids = [pid_t](repeating: 0, count: Int(capacity) + 64)
         let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
         guard count > 0 else { return [:] }
         var buffer = [CChar](repeating: 0, count: 4096) // PROC_PIDPATHINFO_MAXSIZE
-        var result: [String: [pid_t]] = [:]
+        var result: [pid_t: String] = [:]
         for pid in pids.prefix(Int(count)) where pid > 0 {
-            guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0,
-                  let path = wanted[String(cString: buffer)] else { continue }
-            result[path, default: []].append(pid)
+            guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { continue }
+            result[pid] = String(cString: buffer)
         }
         return result
+    }
+
+    /// The executable of the process `pid`, by its real path.
+    public static func executablePath(of pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4096) // PROC_PIDPATHINFO_MAXSIZE
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
     }
 
     /// `path` with every symlink resolved, `/private` included (unlike `resolvingSymlinksInPath`).

@@ -2,10 +2,11 @@ import XCTest
 @testable import SlabKit
 
 final class LaunchModeChoiceTests: FolderTestCase {
-    func testBrowserEnginesRunAsTheOriginalApp() throws {
+    func testRecommendedModeByEngine() throws {
         let electron = try TargetApp(url: app("Electronish", bundleIdentifier: "com.example.e", folders: ["Contents/Frameworks/Electron Framework.framework"]))
-        XCTAssertEqual(electron.recommendedLaunchMode, .originalIdentity)
-        XCTAssertNotNil(electron.launchProblem(.ownIdentity), "Chromium's helpers crash inside a shortcut")
+        XCTAssertEqual(electron.recommendedLaunchMode, .clonedIdentity)
+        XCTAssertNotNil(electron.launchProblem(.ownIdentity), "Chromium's helpers crash through a shortcut's links")
+        XCTAssertNil(electron.launchProblem(.clonedIdentity))
         XCTAssertNil(electron.launchProblem(.originalIdentity))
         XCTAssertNil(electron.launchProblem(.launchServices))
 
@@ -16,6 +17,7 @@ final class LaunchModeChoiceTests: FolderTestCase {
         let native = try TargetApp(url: app("Notes", bundleIdentifier: "com.example.notes"))
         XCTAssertEqual(native.recommendedLaunchMode, .ownIdentity)
         XCTAssertNil(native.launchProblem(.ownIdentity))
+        XCTAssertNil(native.launchProblem(.clonedIdentity))
     }
 
     func testURLSchemes() throws {

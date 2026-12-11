@@ -102,6 +102,22 @@ final class LaunchPlannerTests: FolderTestCase {
         XCTAssertEqual(plan.environmentOverrides["__CFBundleIdentifier"], TargetApp.claudeDesktopBundleIdentifier)
     }
 
+    func testClonedIdentityRunsTheCopy() throws {
+        let config = makeConfig(.clonedIdentity)
+        let plan = try plan(config)
+        let copy = AppClone.appURL(shortcut: shortcut, config: config, target: target)
+        XCTAssertEqual(plan.kind, .exec)
+        XCTAssertEqual(plan.executablePath, copy.path + "/Contents/MacOS/Claude")
+        XCTAssertTrue(copy.path.hasPrefix(shortcut.clonesFolder.path + "/"))
+        XCTAssertEqual(copy.lastPathComponent, "Claude 2.app", "the Dock shows the copy's file name")
+        XCTAssertEqual(plan.arguments.first, "--user-data-dir=\(data.path)/UserData")
+        XCTAssertEqual(plan.environmentOverrides["__CFBundleIdentifier"], TargetApp.claudeDesktopBundleIdentifier)
+        XCTAssertFalse(
+            FileLinks.exists(realHome.path + "/Library/Caches/\(TargetApp.claudeDesktopBundleIdentifier).ShipIt"),
+            "the copy shares the original app's identifier, so its updater is left alone"
+        )
+    }
+
     func testLaunchServices() throws {
         let plan = try plan(makeConfig(.launchServices))
         XCTAssertEqual(plan.kind, .open(appPath: target.url.path))

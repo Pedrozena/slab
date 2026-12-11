@@ -91,7 +91,7 @@ public enum SlabError: LocalizedError, Equatable {
         case .destinationExists(let path):
             return "Something that is not a Slab shortcut already exists at \(path)."
         case .launcherMissing:
-            return "The launcher program is missing from Slab.app. Rebuild or reinstall Slab."
+            return "A helper program is missing from Slab.app. Rebuild or reinstall Slab."
         case .execFailed(let path, let why):
             return "Could not start \(path): \(why)"
         }

@@ -77,9 +77,9 @@ final class ShortcutStore: ObservableObject {
         if let original = draft.original, isRunning(original) {
             alert = AlertInfo(
                 title: "Quit “\(original.config.name)” to save",
-                message: "Changes rebuild the shortcut, which cannot happen while it is open.",
-                actionTitle: "Quit \(original.config.name)",
-                action: { [weak self] in self?.quit(original) }
+                message: "Saving rebuilds the shortcut, which cannot happen while it is open.",
+                actionTitle: "Quit and Save",
+                action: { [weak self] in self?.quit(original) { self?.save(draft) } }
             )
             return
         }
@@ -136,6 +136,20 @@ final class ShortcutStore: ObservableObject {
         }
     }
 
+    /// Quits the shortcut's copies, then runs `done` once they are gone.
+    func quit(_ shortcut: Shortcut, then done: @escaping @MainActor () -> Void) {
+        quit(shortcut)
+        Task { @MainActor in
+            // An app may take a moment to quit, or ask about unsaved work first.
+            for _ in 0..<60 {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                refreshRunning()
+                if !isRunning(shortcut) { return done() }
+            }
+            alert = AlertInfo(title: "“\(shortcut.config.name)” is still open", message: "Quit it, then save again.")
+        }
+    }
+
     func reveal(_ url: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
@@ -182,6 +196,11 @@ final class ShortcutDraft: ObservableObject {
     @Published var badgeText: String
     @Published var badgeColor: Color
     @Published var badgeTextColor: Color
+    /// An image or app whose icon replaces the original app's icon. Empty for the app's own.
+    @Published private(set) var iconImagePath: String
+    @Published private(set) var customIcon: NSImage?
+    @Published var tintsIcon: Bool
+    @Published var tintColor: Color
     @Published var launchMode: LaunchMode
     @Published var dataMode: DataMode
     @Published var dataPath: String
@@ -189,8 +208,13 @@ final class ShortcutDraft: ObservableObject {
     @Published var argumentsText: String
     @Published var environmentText: String
     @Published var handlesLinks: Bool
+    /// Copy mode: pass the app's links to the copy used last. See `LinkRouter`.
+    @Published var routesLinks: Bool
     @Published var privateItemsText: String
     @Published var location: URL
+
+    /// The shortcut was made by another version of Slab; saving it brings it up to date.
+    let isOutdated: Bool
 
     private var badgeFollowsName: Bool
     private var dataPathFollowsName: Bool
@@ -207,6 +231,9 @@ final class ShortcutDraft: ObservableObject {
         badgeText = ""
         badgeColor = Color(hex: Self.swatches[0])
         badgeTextColor = .white
+        iconImagePath = ""
+        tintsIcon = false
+        tintColor = Color(hex: Self.swatches[4])
         launchMode = .ownIdentity
         dataMode = .chromiumProfile
         dataPath = ""
@@ -214,7 +241,9 @@ final class ShortcutDraft: ObservableObject {
         argumentsText = ""
         environmentText = ""
         handlesLinks = false
+        routesLinks = true
         privateItemsText = ""
+        isOutdated = false
         location = ShortcutBuilder.defaultLocation
         badgeFollowsName = true
         dataPathFollowsName = true
@@ -229,6 +258,10 @@ final class ShortcutDraft: ObservableObject {
         badgeText = config.badge?.text ?? ""
         badgeColor = Color(hex: config.badge?.backgroundColor ?? Self.swatches[0])
         badgeTextColor = Color(hex: config.badge?.textColor ?? "#FFFFFF")
+        iconImagePath = config.icon?.imagePath ?? ""
+        customIcon = config.icon?.imagePath.flatMap(IconRenderer.customImage(at:))
+        tintsIcon = config.icon?.tintColor != nil
+        tintColor = Color(hex: config.icon?.tintColor ?? Self.swatches[4])
         launchMode = config.launchMode
         dataMode = config.dataMode
         dataPath = config.dataPath
@@ -236,7 +269,9 @@ final class ShortcutDraft: ObservableObject {
         argumentsText = TextFormats.joinArguments(config.arguments)
         environmentText = TextFormats.formatEnvironment(config.environment)
         handlesLinks = config.handlesLinksAndDocuments
+        routesLinks = config.routesLinks
         privateItemsText = config.privateHomeItems.joined(separator: ", ")
+        isOutdated = ShortcutBuilder.isOutdated(shortcut)
         location = shortcut.url.deletingLastPathComponent()
         badgeFollowsName = false
         dataPathFollowsName = false
@@ -273,6 +308,33 @@ final class ShortcutDraft: ObservableObject {
 
     func userEditedBadge() { badgeFollowsName = false }
 
+    /// Uses the image file or the app at `url` as the icon's picture.
+    /// - Returns: false if no picture could be read from it.
+    @discardableResult
+    func setIconImage(_ url: URL) -> Bool {
+        guard let image = IconRenderer.customImage(at: url.path) else { return false }
+        iconImagePath = Slab.abbreviate(url.standardizedFileURL.path)
+        customIcon = image
+        return true
+    }
+
+    /// Goes back to the original app's icon.
+    func clearIconImage() {
+        iconImagePath = ""
+        customIcon = nil
+    }
+
+    var iconStyle: IconStyle? {
+        let style = IconStyle(imagePath: iconImagePath.isEmpty ? nil : iconImagePath, tintColor: tintsIcon ? tintColor.hexString : nil)
+        return style.isEmpty ? nil : style
+    }
+
+    /// The icon as it will be drawn, `pixels` wide.
+    func previewIcon(pixels: Int = 256) -> NSImage? {
+        guard let base = customIcon ?? baseIcon else { return nil }
+        return IconRenderer.image(base: base, style: iconStyle, badge: badge, pixels: pixels)
+    }
+
     /// A folder picked in an open panel.
     func userChoseDataPath(_ path: String) {
         dataPath = Slab.abbreviate(path)
@@ -307,8 +369,10 @@ final class ShortcutDraft: ObservableObject {
         config.arguments = TextFormats.splitArguments(argumentsText)
         config.environment = TextFormats.parseEnvironment(environmentText)
         config.handlesLinksAndDocuments = handlesLinks
+        config.routesLinks = routesLinks
         config.privateHomeItems = TextFormats.parseList(privateItemsText)
         config.badge = badge
+        config.icon = iconStyle
         return config
     }
 
@@ -317,13 +381,16 @@ final class ShortcutDraft: ObservableObject {
         return makeConfig() != original.config || destination.standardizedFileURL != original.url.standardizedFileURL
     }
 
+    /// Saving does something: there are changes, or the shortcut needs this Slab's programs.
+    var canSave: Bool { problems.isEmpty && (hasChanges || isOutdated) }
+
     /// Reasons the shortcut cannot be saved yet.
     var problems: [String] {
         var result: [String] = []
         guard let target else { return ["Choose the app this shortcut opens."] }
         if target.isShortcut { result.append("\(target.url.lastPathComponent) is itself a Slab shortcut. Choose the original app.") }
         if let problem = target.launchProblem(launchMode) {
-            result.append(problem + " Choose “\(LaunchMode.originalIdentity.title)”.")
+            result.append(problem + " Choose “\(target.recommendedLaunchMode.title)”.")
         }
         if trimmedName.isEmpty { result.append("Give the shortcut a name.") }
         let destination = destination.standardizedFileURL
@@ -352,11 +419,29 @@ final class ShortcutDraft: ObservableObject {
             }
         }
         if launchMode == .launchServices, dataMode == .home {
-            result.append("macOS may ignore a separate home folder when it opens the app itself. Prefer “\(LaunchMode.ownIdentity.title)” or “\(LaunchMode.originalIdentity.title)”.")
+            result.append("macOS may ignore a separate home folder when it opens the app itself. Prefer “\(target.recommendedLaunchMode.title)” or “\(LaunchMode.originalIdentity.title)”.")
         }
-        if launchMode == .ownIdentity, target.engine == .gecko {
-            result.append("“\(LaunchMode.ownIdentity.title)” has not been tested with Firefox-based apps. If \(target.displayName) does not open, choose “\(LaunchMode.originalIdentity.title)”.")
+        if !iconImagePath.isEmpty, customIcon == nil {
+            result.append("The icon's picture is missing: \(iconImagePath). The shortcut will use \(target.displayName)'s icon.")
+        }
+        if launchMode == .clonedIdentity, !AppCloneCheck.sharesVolume(target.url, destination) {
+            result.append("\(target.displayName) and the shortcut are on different disks, so the copy inside the shortcut takes as much space as \(target.displayName) itself.")
+        }
+        if launchMode != .originalIdentity, launchMode != .launchServices, target.engine == .gecko {
+            result.append("“\(launchMode.title)” has not been tested with Firefox-based apps. If \(target.displayName) does not open, choose “\(LaunchMode.originalIdentity.title)”.")
         }
         return result
+    }
+}
+
+enum AppCloneCheck {
+    /// Whether `app` and the folder a shortcut at `shortcut` goes in are on one volume, which is
+    /// what lets the copy inside the shortcut share its disk space with the app.
+    static func sharesVolume(_ app: URL, _ shortcut: URL) -> Bool {
+        var first = stat(), second = stat()
+        var folder = shortcut.deletingLastPathComponent()
+        while !FileManager.default.fileExists(atPath: folder.path), folder.path != "/" { folder.deleteLastPathComponent() }
+        guard stat(app.path, &first) == 0, stat(folder.path, &second) == 0 else { return true }
+        return first.st_dev == second.st_dev
     }
 }

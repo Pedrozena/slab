@@ -16,15 +16,21 @@ enum RunningShortcuts {
     /// Process identifiers of each shortcut's running copies, by shortcut id.
     static func find(_ shortcuts: [Shortcut]) -> [String: [pid_t]] {
         // A copy runs the original executable with the shortcut's data folder on its command line.
-        var executables: [String: String] = [:]
-        for shortcut in shortcuts where shortcut.config.dataMode != .shared {
+        // In the copy mode it runs the executable of the app's copy inside the shortcut, and
+        // nothing else does.
+        var executables: [String: [String]] = [:]
+        var clones: [String: [String]] = [:]
+        for shortcut in shortcuts {
             let config = shortcut.config
-            if let url = TargetApp.locate(path: config.targetPath, bundleIdentifier: config.targetBundleIdentifier),
-               let target = try? TargetApp(url: url) {
-                executables[shortcut.id] = target.executableURL.path
+            guard let url = TargetApp.locate(path: config.targetPath, bundleIdentifier: config.targetBundleIdentifier),
+                  let target = try? TargetApp(url: url) else { continue }
+            if config.launchMode == .clonedIdentity {
+                clones[shortcut.id] = AppClone.executablePaths(shortcut: ShortcutBundle(url: shortcut.url), executableName: target.executableName)
+            } else if config.dataMode != .shared {
+                executables[shortcut.id] = [target.executableURL.path]
             }
         }
-        let processes = RunningProcesses.pids(runningAnyOf: Set(executables.values))
+        let processes = RunningProcesses.pids(runningAnyOf: Set((Array(executables.values) + Array(clones.values)).joined()))
         let apps = NSWorkspace.shared.runningApplications
         var commandLines: [pid_t: ProcessCommandLine] = [:]
         var result: [String: [pid_t]] = [:]
@@ -32,10 +38,11 @@ enum RunningShortcuts {
             let config = shortcut.config
             // Copies with their own Dock icon also carry the shortcut's bundle identifier.
             var pids = Set(apps.filter { $0.bundleIdentifier == config.bundleIdentifier && $0.processIdentifier > 0 }.map(\.processIdentifier))
-            for pid in executables[shortcut.id].flatMap({ processes[$0] }) ?? [] {
+            for pid in (executables[shortcut.id] ?? []).flatMap({ processes[$0] ?? [] }) {
                 if commandLines[pid] == nil { commandLines[pid] = ProcessCommandLine(pid: pid) }
                 if let commandLine = commandLines[pid], config.opened(commandLine) { pids.insert(pid) }
             }
+            pids.formUnion((clones[shortcut.id] ?? []).flatMap { processes[$0] ?? [] })
             if !pids.isEmpty { result[shortcut.id] = pids.sorted() }
         }
         return result
@@ -107,16 +114,46 @@ enum ShortcutLibrary {
 
 /// Creates, rebuilds and deletes shortcut bundles.
 enum ShortcutBuilder {
-    /// The launcher shipped in Slab.app (`Contents/Helpers`), or next to the executable during development.
-    static func launcherBinary() throws -> URL {
-        var candidates = [Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(ShortcutBundle.launcherName)")]
+    /// A program shipped in Slab.app (`Contents/Helpers`), or next to the executable during
+    /// development: the launcher, or the link handler's program.
+    static func helperBinary(_ name: String) throws -> URL {
+        var candidates = [Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(name)")]
         if let executable = Bundle.main.executableURL?.resolvingSymlinksInPath() {
-            candidates.append(executable.deletingLastPathComponent().appendingPathComponent(ShortcutBundle.launcherName))
+            candidates.append(executable.deletingLastPathComponent().appendingPathComponent(name))
         }
         for candidate in candidates where FileManager.default.isExecutableFile(atPath: candidate.path) {
             return candidate
         }
         throw SlabError.launcherMissing
+    }
+
+    /// The programs a shortcut for `config` carries, and where each goes in `bundle`.
+    private static func programs(for config: ShortcutConfig, in bundle: ShortcutBundle) -> [(name: String, url: URL)] {
+        var result = [(ShortcutBundle.launcherName, bundle.launcherURL)]
+        // The launcher installs the link handler from this copy; see LinkRouter.
+        if config.launchMode == .clonedIdentity { result.append((LinkRouter.helperName, bundle.linksHelperURL)) }
+        return result
+    }
+
+    /// Whether `shortcut` carries other programs than this Slab's: another version made it, and
+    /// saving it again brings it up to date.
+    static func isOutdated(_ shortcut: Shortcut) -> Bool {
+        for program in programs(for: shortcut.config, in: ShortcutBundle(url: shortcut.url)) {
+            guard let current = try? helperBinary(program.name) else { continue }
+            if !FileManager.default.contentsEqual(atPath: current.path, andPath: program.url.path) { return true }
+        }
+        return false
+    }
+
+    /// Removes the link handlers of the apps that no shortcut passes links for any more.
+    static func removeUnusedLinkHandlers() {
+        let needed = Set(ShortcutLibrary.all().map(\.config)
+            .filter { $0.launchMode == .clonedIdentity && $0.routesLinks }
+            .compactMap(\.targetBundleIdentifier)
+            .map(LinkRouter.folderName(forTarget:)))
+        for name in LinkRouter.installed() where !needed.contains(name) {
+            LinkRouter.uninstall(folderNamed: name)
+        }
     }
 
     static var defaultLocation: URL {
@@ -195,9 +232,12 @@ enum ShortcutBuilder {
         let bundle = ShortcutBundle(url: staging)
         try fm.createDirectory(at: bundle.macOS, withIntermediateDirectories: true)
         try fm.createDirectory(at: bundle.resources, withIntermediateDirectories: true)
-        try fm.copyItem(at: try launcherBinary(), to: bundle.launcherURL)
+        for program in programs(for: config, in: bundle) {
+            try fm.createDirectory(at: program.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: try helperBinary(program.name), to: program.url)
+        }
         try bundle.writeConfig(config)
-        if let icon = ICNSWriter.shortcutIcon(appURL: target.url, badge: config.badge) {
+        if let icon = ICNSWriter.shortcutIcon(appURL: target.url, style: config.icon, badge: config.badge) {
             try icon.write(to: bundle.iconURL)
         }
         if config.launchMode == .ownIdentity {
@@ -233,6 +273,7 @@ enum ShortcutBuilder {
         BundleMirror.register(destination)
         NSWorkspace.shared.noteFileSystemChanged(destination.path)
         ShortcutLibrary.remember(destination)
+        removeUnusedLinkHandlers()
         return destination
     }
 
@@ -248,6 +289,7 @@ enum ShortcutBuilder {
                 try fm.trashItem(at: data, resultingItemURL: nil)
             }
         }
+        removeUnusedLinkHandlers()
     }
 
     /// Other shortcuts that use the same data folder as `config`.

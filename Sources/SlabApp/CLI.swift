@@ -3,7 +3,7 @@ import SlabKit
 
 /// `Slab.app/Contents/MacOS/Slab <command> ...`
 enum CLI {
-    static let commands: Set<String> = ["create", "list", "remove", "render-app-icon", "help", "--help", "-h"]
+    static let commands: Set<String> = ["create", "list", "update", "remove", "render-app-icon", "help", "--help", "-h"]
 
     static let usage = """
     Usage: Slab <command> [options]
@@ -11,6 +11,7 @@ enum CLI {
     Commands:
       create --app <path> [options]   Create a shortcut for an app
       list                            List the shortcuts on this Mac
+      update [<name or path>]         Rebuild a shortcut, or all of them, with this version of Slab
       remove <name or path> [--delete-data]
                                       Move a shortcut (and optionally its data) to the Trash
       help                            Show this help
@@ -20,14 +21,20 @@ enum CLI {
       --badge <text>                  Label drawn on the icon (default: from the name; "" for none)
       --badge-color <#RRGGBB>         Label color (default: #E5484D)
       --badge-text-color <#RRGGBB>    Label text color (default: #FFFFFF)
-      --mode auto|own|original|system Launch mode (default: auto, which picks own for native
-                                      apps and original for Electron, Chromium and Firefox apps)
+      --icon <image or app>           Picture for the icon instead of the app's own: an image file,
+                                      or an app to take the icon of
+      --icon-tint <#RRGGBB>           Recolor the icon with this color
+      --mode auto|own|copy|original|system
+                                      Launch mode (default: auto, which picks own for native apps,
+                                      copy for Electron and Chromium apps, original for Firefox apps)
       --data auto|chromium|home|firefox|none
                                       How data is kept apart (default: auto)
       --data-path <folder>            Data folder (default: ~/Library/Application Support/Slab/Data/<name>)
       --share-claude-code             Claude only: keep using ~/.claude instead of a separate one
       --private <name>                Separate home only: never link this item of your home (repeatable)
-      --handle-links                  Let the shortcut open the app's links and files too
+      --handle-links                  Own Dock icon mode: let the shortcut open the app's links and files too
+      --no-link-handler               Copy mode: leave the app's links to the original app, instead of
+                                      sending them to the copy used last
       --arg <argument>                Extra argument for the app (repeatable)
       --env NAME=value                Extra environment variable (repeatable)
       --location <folder>             Where to save the shortcut (default: /Applications if writable)
@@ -41,6 +48,7 @@ enum CLI {
             switch command {
             case "create": return try create(args)
             case "list": return list()
+            case "update": return try update(args)
             case "remove": return try remove(args)
             case "render-app-icon":
                 guard let path = args.first, let data = AppIconArt.icnsData() else {
@@ -72,11 +80,14 @@ enum CLI {
         var badgeColor = "#E5484D"
         var badgeTextColor = "#FFFFFF"
         var mode: LaunchMode?
+        var iconPath: String?
+        var iconTint: String?
         var dataChoice = "auto"
         var dataPath: String?
         var shareClaudeCode = false
         var privateItems: [String] = []
         var handleLinks = false
+        var routesLinks = true
         var extraArguments: [String] = []
         var environment: [EnvironmentVariable] = []
         var location: URL?
@@ -89,19 +100,23 @@ enum CLI {
             case "--badge": badgeText = try value(after: flag, in: &args)
             case "--badge-color": badgeColor = try value(after: flag, in: &args)
             case "--badge-text-color": badgeTextColor = try value(after: flag, in: &args)
+            case "--icon": iconPath = try value(after: flag, in: &args)
+            case "--icon-tint": iconTint = try value(after: flag, in: &args)
             case "--mode":
                 switch try value(after: flag, in: &args) {
                 case "auto": mode = nil
                 case "own": mode = .ownIdentity
+                case "copy": mode = .clonedIdentity
                 case "original": mode = .originalIdentity
                 case "system": mode = .launchServices
-                case let other: throw SlabError.invalidInput("Unknown mode \(other). Use auto, own, original or system.")
+                case let other: throw SlabError.invalidInput("Unknown mode \(other). Use auto, own, copy, original or system.")
                 }
             case "--data": dataChoice = try value(after: flag, in: &args)
             case "--data-path": dataPath = try value(after: flag, in: &args)
             case "--share-claude-code": shareClaudeCode = true
             case "--private": privateItems.append(try value(after: flag, in: &args))
             case "--handle-links": handleLinks = true
+            case "--no-link-handler": routesLinks = false
             case "--arg": extraArguments.append(try value(after: flag, in: &args))
             case "--env":
                 let pair = try value(after: flag, in: &args)
@@ -120,6 +135,18 @@ enum CLI {
         }
         badgeColor = fill
         badgeTextColor = ink
+        var icon = IconStyle()
+        if let iconTint {
+            guard let tint = NSColor(hex: iconTint)?.hexString else { throw SlabError.invalidInput("Colors must look like #RRGGBB.") }
+            icon.tintColor = tint
+        }
+        if let iconPath {
+            let path = URL(fileURLWithPath: Slab.expandTilde(iconPath)).standardizedFileURL.path
+            guard IconRenderer.customImage(at: path) != nil else {
+                throw SlabError.invalidInput("No picture could be read from \(path). Use an image file or an app.")
+            }
+            icon.imagePath = Slab.abbreviate(path)
+        }
         let target = try TargetApp(url: URL(fileURLWithPath: Slab.expandTilde(appPath), isDirectory: true))
         let existing = ShortcutLibrary.all()
         let shortcutName = name ?? ShortcutBuilder.suggestedName(for: target, taken: existing.map(\.config.name))
@@ -128,7 +155,7 @@ enum CLI {
         var config = ShortcutBuilder.defaultConfig(target: target, name: shortcutName)
         config.launchMode = mode ?? target.recommendedLaunchMode
         if let problem = target.launchProblem(config.launchMode) {
-            throw SlabError.invalidInput(problem + " Use --mode original.")
+            throw SlabError.invalidInput(problem + " Use --mode copy.")
         }
         switch dataChoice {
         case "auto": config.dataMode = target.recommendedDataMode
@@ -142,8 +169,10 @@ enum CLI {
         config.separateClaudeCode = !shareClaudeCode
         config.privateHomeItems = privateItems
         config.handlesLinksAndDocuments = handleLinks
+        config.routesLinks = routesLinks
         config.arguments = extraArguments
         config.environment = environment
+        config.icon = icon.isEmpty ? nil : icon
         if let badgeText {
             config.badge = badgeText.isEmpty ? nil : Badge(text: badgeText, backgroundColor: badgeColor, textColor: badgeTextColor)
         } else {
@@ -164,7 +193,14 @@ enum CLI {
         if target.isSandboxed {
             print("Warning: \(target.displayName) is sandboxed, so macOS keeps its data in its container and separation will not work.")
         }
-        if config.launchMode != .ownIdentity {
+        if config.launchMode == .clonedIdentity {
+            print("Note: to keep the copy in the Dock, drag the shortcut there from the Finder. Keep in Dock on the running icon pins the copy of \(target.displayName) inside the shortcut, which opens with \(target.displayName)'s own data.")
+            if !LinkRouter.schemes(of: target).isEmpty {
+                print(config.routesLinks
+                    ? "Note: while the copy is open, links for \(target.displayName) go to the \(target.displayName) you used last."
+                    : "Note: links for \(target.displayName) always open in the original \(target.displayName), never in the copy.")
+            }
+        } else if config.launchMode != .ownIdentity {
             let app = target.displayName
             print("Note: while the copy is open, opening \(app) from the Dock brings the copy forward. Open \(app) first, or start it with: open -n -a \"\(app)\"")
         }
@@ -179,13 +215,43 @@ enum CLI {
         }
         for shortcut in shortcuts {
             let config = shortcut.config
-            print("\(config.name)\(shortcut.isRunning ? "  (running)" : "")")
+            print("\(config.name)\(shortcut.isRunning ? "  (running)" : "")\(ShortcutBuilder.isOutdated(shortcut) ? "  (made by another version of Slab: run update)" : "")")
             print("  path   \(shortcut.url.path)")
             print("  opens  \(config.targetPath)")
             print("  mode   \(config.launchMode.rawValue)")
-            print("  data\(config.dataMode.rawValue)\(config.dataMode == .shared ? "" : " in \(config.dataURL.path)")")
+            print("  data   \(config.dataMode.rawValue)\(config.dataMode == .shared ? "" : " in \(config.dataURL.path)")")
         }
         return 0
+    }
+
+    /// Rebuilds shortcuts in place, so they carry this version's launcher and link handler.
+    static func update(_ input: [String]) throws -> Int32 {
+        let shortcuts: [Shortcut]
+        if let query = input.first {
+            guard let shortcut = ShortcutLibrary.find(query) else {
+                throw SlabError.invalidInput("No shortcut named \(query) was found. Run Slab list.")
+            }
+            shortcuts = [shortcut]
+        } else {
+            shortcuts = ShortcutLibrary.all()
+        }
+        if shortcuts.isEmpty { print("No shortcuts yet.") }
+        var status: Int32 = 0
+        for shortcut in shortcuts {
+            if shortcut.isRunning {
+                print("\(shortcut.config.name) is running. Quit it, then update it.")
+                status = 1
+                continue
+            }
+            do {
+                try ShortcutBuilder.build(shortcut.config, at: shortcut.url, replacing: shortcut.url)
+                print("Updated \(shortcut.url.path)")
+            } catch {
+                FileHandle.standardError.write(Data("\(shortcut.config.name): \(error.localizedDescription)\n".utf8))
+                status = 1
+            }
+        }
+        return status
     }
 
     static func remove(_ input: [String]) throws -> Int32 {

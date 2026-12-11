@@ -36,8 +36,10 @@ public struct TargetApp {
         (info["CFBundleExecutable"] as? String) ?? url.deletingPathExtension().lastPathComponent
     }
 
-    public var executableURL: URL {
-        contents.appendingPathComponent("MacOS", isDirectory: true).appendingPathComponent(executableName)
+    public var executableURL: URL { Self.executableURL(ofAppAt: url, named: executableName) }
+
+    static func executableURL(ofAppAt app: URL, named name: String) -> URL {
+        app.appendingPathComponent("Contents/MacOS", isDirectory: true).appendingPathComponent(name)
     }
 
     public var displayName: String {
@@ -98,19 +100,25 @@ public struct TargetApp {
         }
     }
 
-    /// Native apps get their own Dock icon. Electron, Chromium and Firefox apps run as the original app.
+    /// Every app but Firefox-based ones gets its own Dock icon: native apps from links to the
+    /// original app, Electron and Chromium apps from a copy of it.
     public var recommendedLaunchMode: LaunchMode {
-        engine == .native ? .ownIdentity : .originalIdentity
+        switch engine {
+        case .native: return .ownIdentity
+        case .chromium: return .clonedIdentity
+        case .gecko: return .originalIdentity
+        }
     }
 
     /// Why this app cannot run in `mode`, or nil if it can.
     ///
-    /// Chromium's helper processes (GPU, network, renderers) live inside the original app, while its
-    /// sandbox only lets them read the bundle the app was started from. From inside a shortcut they
-    /// cannot find themselves and crash.
+    /// Chromium starts its helper processes (GPU, network, renderers) from the bundle its
+    /// executable really is in, while its sandbox only lets them read the bundle macOS says the app
+    /// was started from. Through the links of a shortcut those are two different bundles, and the
+    /// helpers cannot find themselves and crash. `LaunchMode.clonedIdentity` runs a real copy instead.
     public func launchProblem(_ mode: LaunchMode) -> String? {
         guard mode == .ownIdentity, engine == .chromium else { return nil }
-        return "\(displayName) is built on Chromium, like every Electron app, and its helper processes crash when it runs from inside a shortcut."
+        return "\(displayName) is built on Chromium, like every Electron app, and its helper processes crash when it runs through the links of a shortcut."
     }
 
     /// URL schemes the app opens, such as `claude`.
