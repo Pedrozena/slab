@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.jpg">
+  <img src="docs/images/banner-light.jpg" alt="Slab: run two copies of a Mac app, side by side">
+</picture>
+
 # Slab
 
 Run two copies of a Mac app side by side, each signed in to a different account.
