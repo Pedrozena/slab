@@ -20,6 +20,31 @@ final class LaunchModeChoiceTests: FolderTestCase {
         XCTAssertNil(native.launchProblem(.clonedIdentity))
     }
 
+    /// A shortcut made while Slab took a Chromium app for a native one never opened.
+    func testAShortcutThatCannotOpenGetsTheRecommendedModes() throws {
+        let electron = try TargetApp(url: app("Electronish", bundleIdentifier: "com.example.e", files: ["Contents/Resources/app.asar"]))
+        var broken = config(target: electron.url, targetBundleIdentifier: electron.bundleIdentifier, launchMode: .ownIdentity, dataMode: .home)
+        broken.badge = Badge(text: "2")
+        let repaired = try XCTUnwrap(broken.repaired(for: electron))
+        XCTAssertEqual(repaired.launchMode, .clonedIdentity)
+        XCTAssertEqual(repaired.dataMode, .chromiumProfile)
+        XCTAssertNil(electron.launchProblem(repaired.launchMode))
+        var expected = broken
+        expected.launchMode = .clonedIdentity
+        expected.dataMode = .chromiumProfile
+        XCTAssertEqual(repaired, expected, "nothing else changes: same name, identity and data folder")
+
+        // A data mode chosen on purpose stays.
+        broken.dataMode = .shared
+        XCTAssertEqual(broken.repaired(for: electron)?.dataMode, .shared)
+
+        // Nothing to repair.
+        let fine = config(target: electron.url, targetBundleIdentifier: electron.bundleIdentifier, launchMode: .clonedIdentity, dataMode: .chromiumProfile)
+        XCTAssertNil(fine.repaired(for: electron))
+        let native = try TargetApp(url: app("Notes", bundleIdentifier: "com.example.notes"))
+        XCTAssertNil(config(target: native.url, targetBundleIdentifier: native.bundleIdentifier, launchMode: .ownIdentity, dataMode: .home).repaired(for: native))
+    }
+
     func testURLSchemes() throws {
         let claude = try TargetApp(url: app("Claude", bundleIdentifier: TargetApp.claudeDesktopBundleIdentifier, info: [
             "CFBundleURLTypes": [["CFBundleURLName": "Claude", "CFBundleURLSchemes": ["claude"]]],

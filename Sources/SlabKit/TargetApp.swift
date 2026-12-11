@@ -13,6 +13,8 @@ public struct TargetApp {
     }
 
     public static let claudeDesktopBundleIdentifier = "com.anthropic.claudefordesktop"
+    /// OpenAI's desktop app, called ChatGPT or Codex depending on its version.
+    public static let codexDesktopBundleIdentifier = "com.openai.codex"
 
     public let url: URL
     public let info: [String: Any]
@@ -53,8 +55,14 @@ public struct TargetApp {
 
     public var isClaudeDesktop: Bool { bundleIdentifier == Self.claudeDesktopBundleIdentifier }
 
+    public var isCodexDesktop: Bool { bundleIdentifier == Self.codexDesktopBundleIdentifier }
+
+    /// Electron apps, also the ones whose maker gave Electron's framework another name.
     public var isElectron: Bool {
-        FileManager.default.fileExists(atPath: contents.appendingPathComponent("Frameworks/Electron Framework.framework").path)
+        let fm = FileManager.default
+        return info["ElectronAsarIntegrity"] != nil
+            || fm.fileExists(atPath: contents.appendingPathComponent("Frameworks/Electron Framework.framework").path)
+            || fm.fileExists(atPath: contents.appendingPathComponent("Resources/app.asar").path)
     }
 
     /// Squirrel.Mac (Electron's updater) replaces whatever bundle the running app was started from.
@@ -76,20 +84,36 @@ public struct TargetApp {
             || fm.fileExists(atPath: contents.appendingPathComponent("Resources/omni.ja").path) {
             return .gecko
         }
-        if isElectron { return .chromium }
+        if isElectron || containsChromium { return .chromium }
+        return .native
+    }
+
+    /// Chromium inside the app, whatever its maker called the pieces: ChatGPT's framework is
+    /// "Codex Framework" and its renderer helper "Codex (Renderer)".
+    private var containsChromium: Bool {
+        // The application classes of Chromium and of Electron.
+        if let principal = info["NSPrincipalClass"] as? String, ["BrowserCrApplication", "AtomApplication"].contains(principal) {
+            return true
+        }
+        let fm = FileManager.default
         let frameworks = contents.appendingPathComponent("Frameworks", isDirectory: true)
-        let isRenderer: (String) -> Bool = { $0.hasSuffix("Helper (Renderer).app") }
+        // The helper app of the renderer processes: "<X> Helper (Renderer).app" as a rule.
+        let isRenderer: (String) -> Bool = { $0.hasSuffix("(Renderer).app") }
         let items = FileLinks.names(in: frameworks)
-        if items.contains(where: isRenderer) { return .chromium }
-        // Chrome-style layout: Frameworks/<X> Framework.framework/Versions/<v>/Helpers/<X> Helper (Renderer).app
+        if items.contains(where: isRenderer) { return true }
+        // Chrome's layout keeps the helpers, and Chromium's resources, inside the framework:
+        // Frameworks/<X> Framework.framework/Versions/<v>/Helpers/<X> Helper (Renderer).app
+        // The Chromium Embedded Framework has no versions: its resources are at its top.
         for framework in items where framework.hasSuffix(".framework") {
-            let versions = frameworks.appendingPathComponent(framework).appendingPathComponent("Versions")
-            for version in FileLinks.names(in: versions) where version != "Current" {
-                let helpers = versions.appendingPathComponent(version).appendingPathComponent("Helpers")
-                if FileLinks.names(in: helpers).contains(where: isRenderer) { return .chromium }
+            let top = frameworks.appendingPathComponent(framework, isDirectory: true)
+            let versions = top.appendingPathComponent("Versions", isDirectory: true)
+            let folders = [top] + FileLinks.names(in: versions).filter { $0 != "Current" }.map { versions.appendingPathComponent($0, isDirectory: true) }
+            for folder in folders {
+                if FileLinks.names(in: folder.appendingPathComponent("Helpers")).contains(where: isRenderer) { return true }
+                if fm.fileExists(atPath: folder.appendingPathComponent("Resources/chrome_100_percent.pak").path) { return true }
             }
         }
-        return .native
+        return false
     }
 
     public var recommendedDataMode: DataMode {
@@ -144,13 +168,16 @@ public struct TargetApp {
     /// Lower-cased names this app is likely to use for its own files and folders, such as
     /// `claude` or `com.anthropic.claudefordesktop`.
     public var nameTokens: [String] {
-        let raw: [String?] = [
+        var raw: [String?] = [
             bundleIdentifier,
             info["CFBundleName"] as? String,
             info["CFBundleDisplayName"] as? String,
             executableName,
             url.deletingPathExtension().lastPathComponent,
         ]
+        // OpenAI's app keeps its files under "Codex" (~/.codex, Application Support/Codex),
+        // also when the app itself is called ChatGPT.
+        if isCodexDesktop { raw.append("codex") }
         let tokens = raw.compactMap { $0?.lowercased().trimmingCharacters(in: .whitespaces) }.filter { $0.count >= 3 }
         return Array(Set(tokens)).sorted()
     }

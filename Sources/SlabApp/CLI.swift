@@ -193,6 +193,9 @@ enum CLI {
         if target.isSandboxed {
             print("Warning: \(target.displayName) is sandboxed, so macOS keeps its data in its container and separation will not work.")
         }
+        if target.isCodexDesktop, config.dataMode == .chromiumProfile {
+            print("Note: the copy keeps its account, chats and settings in \(DataLayout.codexHome(config.dataURL).path) instead of ~/.codex.")
+        }
         if config.launchMode == .clonedIdentity {
             print("Note: to keep the copy in the Dock, drag the shortcut there from the Finder. Keep in Dock on the running icon pins the copy of \(target.displayName) inside the shortcut, which opens with \(target.displayName)'s own data.")
             if !LinkRouter.schemes(of: target).isEmpty {
@@ -215,7 +218,13 @@ enum CLI {
         }
         for shortcut in shortcuts {
             let config = shortcut.config
-            print("\(config.name)\(shortcut.isRunning ? "  (running)" : "")\(ShortcutBuilder.isOutdated(shortcut) ? "  (made by another version of Slab: run update)" : "")")
+            var marks = shortcut.isRunning ? "  (running)" : ""
+            if ShortcutBuilder.repaired(config) != nil {
+                marks += "  (cannot open as it is: run update)"
+            } else if ShortcutBuilder.isOutdated(shortcut) {
+                marks += "  (made by another version of Slab: run update)"
+            }
+            print(config.name + marks)
             print("  path   \(shortcut.url.path)")
             print("  opens  \(config.targetPath)")
             print("  mode   \(config.launchMode.rawValue)")
@@ -244,7 +253,12 @@ enum CLI {
                 continue
             }
             do {
-                try ShortcutBuilder.build(shortcut.config, at: shortcut.url, replacing: shortcut.url)
+                var config = shortcut.config
+                if let repaired = ShortcutBuilder.repaired(config) {
+                    print("\(config.name) cannot open as “\(config.launchMode.title)”. It now runs as “\(repaired.launchMode.title)”\(repaired.dataMode == config.dataMode ? "" : ", with “\(repaired.dataMode.title)” for its data").")
+                    config = repaired
+                }
+                try ShortcutBuilder.build(config, at: shortcut.url, replacing: shortcut.url)
                 print("Updated \(shortcut.url.path)")
             } catch {
                 FileHandle.standardError.write(Data("\(shortcut.config.name): \(error.localizedDescription)\n".utf8))
