@@ -16,6 +16,8 @@ Slab makes a shortcut app that opens another copy of an app with its own data: i
 - A command line interface for scripts.
 - Free and open source, under the MIT license.
 
+![Slab making a second Claude named “Claude Personal”: its icon carries a red “Personal” label, with options for the label color, the icon picture, recoloring and a separate data folder](docs/images/screenshot.png)
+
 Requires macOS 13 or later.
 
 ## Why “Slab”?
