@@ -84,6 +84,15 @@ OpenAI's desktop app, which is called ChatGPT or Codex depending on its version.
 - All copies write their logs to the same `~/Library/Logs/com.openai.codex` folder.
 - ChatGPT shortcuts made with an earlier Slab never opened, because that Slab took ChatGPT for a native app. To fix one, select it in Slab and click **Save**, or run `slab update`: Slab switches it to the launch mode that works.
 
+## Accounts and terms
+
+Slab is for accounts that are yours to use, such as a personal and a work account.
+
+- A copy runs the original app's own program, unchanged, with its own data folder. Slab makes no requests to the app's service itself: it goes online only to fetch its own updates from GitHub.
+- Slab doesn't keep your sign-in details. Each copy keeps its own in its data folder, as the original app does. The one thing Slab handles is the sign-in link your browser sends back: it passes the link to the copy you used last and logs only its scheme, such as `claude`, never the link.
+- Every account stays under the terms of its service, such as Anthropic's [Usage Policy](https://www.anthropic.com/legal/aup) for Claude. Slab changes nothing about what those terms allow: whether you may hold a second account, and what you may do with it, is for the service to say.
+- Slab isn't meant for sharing an account with other people, for getting around usage limits or for coming back after a ban.
+
 ## How it works
 
 A shortcut is a small app bundle. Its executable is a launcher (`SlabLauncher`) that reads the shortcut's settings, prepares the data folder and then replaces itself with the original app's program (`execve`), so the app runs as usual in the same process.
