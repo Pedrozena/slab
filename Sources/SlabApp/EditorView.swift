@@ -7,9 +7,9 @@ import UniformTypeIdentifiers
 struct EditorView: View {
     @EnvironmentObject private var store: ShortcutStore
     @ObservedObject var draft: ShortcutDraft
-    @State private var showsAdvanced = false
-    @State private var confirmingDelete = false
-    @State private var isTargeted = false
+    @ViewState private var showsAdvanced = false
+    @ViewState private var confirmingDelete = false
+    @ViewState private var isTargeted = false
 
     var body: some View {
         VStack(spacing: 0) {
