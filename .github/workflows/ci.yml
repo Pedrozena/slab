@@ -10,6 +10,14 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
+      # These SwiftUI macros expand only with plugins that come with Xcode, so a Mac with just the
+      # Command Line Tools can't build Slab once they're used. CI has Xcode: only this check notices.
+      - name: Check for SwiftUI macros that need Xcode
+        run: |
+          if grep -rnE '@(SwiftUI(Core)?\.)?(State|Entry|Animatable|AnimatableIgnored|Previewable)\b|#Preview\b' Sources; then
+            echo "::error::These SwiftUI macros need plugins that only Xcode has, so the Command Line Tools can't build Slab. Use @ViewState instead of @State (Sources/SlabApp/ViewState.swift), and write the others out by hand (an EnvironmentKey, animatableData, a PreviewProvider)."
+            exit 1
+          fi
       - name: Run the tests
         run: swift test
       - name: Build Slab.app
