@@ -22,20 +22,24 @@ SOURCE_DIR="$(pwd -P)"
 PRODUCTS=(Slab SlabLauncher SlabLinks)
 
 echo "Building Slab $VERSION ($ARCHS)"
-# One architecture per `swift build`, merged with lipo afterwards: passing several --arch flags makes
-# SwiftPM use Xcode's XCBuild, which the Command Line Tools alone don't have.
+# Build each architecture separately for Command Line Tools compatibility.
+# Swift Build shares the release directory across architectures unless we isolate it.
 BIN_DIR="build/bin"
 rm -rf "$BIN_DIR"
 mkdir -p "$BIN_DIR"
 arch_bins=()
 for arch in $ARCHS; do
-  swift build -c release --arch "$arch"
-  arch_bins+=("$(swift build -c release --arch "$arch" --show-bin-path)")
+  build_args=(-c release --arch "$arch" --scratch-path ".build/slab-$arch")
+  swift build "${build_args[@]}"
+  arch_bins+=("$(swift build "${build_args[@]}" --show-bin-path)")
 done
 for product in "${PRODUCTS[@]}"; do
   inputs=()
   for dir in "${arch_bins[@]}"; do inputs+=("$dir/$product"); done
   lipo -create "${inputs[@]}" -output "$BIN_DIR/$product"
+  for arch in $ARCHS; do
+    lipo "$BIN_DIR/$product" -verify_arch "$arch"
+  done
 done
 
 rm -rf "$APP"

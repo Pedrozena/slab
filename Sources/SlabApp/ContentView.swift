@@ -139,8 +139,8 @@ private struct ShortcutRow: View {
 private struct AppPickerView: View {
     @EnvironmentObject private var store: ShortcutStore
     @ObservedObject var draft: ShortcutDraft
-    @State private var suggestions: [URL] = []
-    @State private var isTargeted = false
+    @ViewState private var suggestions: [URL] = []
+    @ViewState private var isTargeted = false
 
     var body: some View {
         VStack(spacing: 16) {
