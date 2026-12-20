@@ -245,7 +245,7 @@ enum ShortcutBuilder {
         }
         try bundle.writeConfig(config)
         if let icon = ICNSWriter.shortcutIcon(appURL: target.url, style: config.icon, badge: config.badge) {
-            try icon.write(to: bundle.iconURL)
+            try bundle.writeIcon(icon)
         }
         if config.launchMode == .ownIdentity {
             try BundleMirror.sync(shortcut: bundle, config: config, target: target, registerChanges: false)

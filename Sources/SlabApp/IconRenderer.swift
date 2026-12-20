@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import SlabKit
 import SwiftUI
 
@@ -91,7 +92,7 @@ enum IconRenderer {
             base.draw(in: frame, from: .zero, operation: .destinationIn, fraction: 1, respectFlipped: true, hints: hints)
         }
         if let badge, !badge.text.trimmingCharacters(in: .whitespaces).isEmpty {
-            drawBadge(badge, in: rect)
+            drawBadge(badge, in: rect, context: context.cgContext)
         }
         context.flushGraphics()
         return rep
@@ -111,7 +112,7 @@ enum IconRenderer {
         return font
     }
 
-    private static func drawBadge(_ badge: Badge, in rect: NSRect) {
+    private static func drawBadge(_ badge: Badge, in rect: NSRect, context: CGContext) {
         let side = rect.width
         let text = badge.text.trimmingCharacters(in: .whitespaces)
         let fill = NSColor(hex: badge.backgroundColor) ?? .systemRed
@@ -128,9 +129,9 @@ enum IconRenderer {
             return
         }
 
-        // A pill across the bottom edge of the icon. The text shrinks to fit, then gets clipped.
+        // Let the label hang below the tile, leaving the app artwork at its original scale.
         let maxWidth = side * 0.86
-        var fontSize = side * 0.16
+        var fontSize = side * 0.145
         var label = NSAttributedString()
         while true {
             label = NSAttributedString(string: text, attributes: [.font: roundedFont(size: fontSize), .foregroundColor: ink])
@@ -138,16 +139,16 @@ enum IconRenderer {
             fontSize -= side * 0.004
         }
         let textSize = label.size()
-        let height = fontSize * 1.5
+        let height = fontSize * 1.42
         let width = min(maxWidth, max(height, textSize.width + fontSize * 1.1))
-        let pill = NSRect(x: rect.midX - width / 2, y: rect.minY + side * 0.05, width: width, height: height)
+        let pill = NSRect(x: rect.midX - width / 2, y: rect.minY + side * 0.015, width: width, height: height)
         let shape = NSBezierPath(roundedRect: pill, xRadius: height / 2, yRadius: height / 2)
 
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.35)
-        shadow.shadowBlurRadius = side * 0.025
-        shadow.shadowOffset = NSSize(width: 0, height: -side * 0.01)
+        shadow.shadowBlurRadius = side * 0.012
+        shadow.shadowOffset = .zero
         shadow.set()
         fill.setFill()
         shape.fill()
@@ -160,7 +161,11 @@ enum IconRenderer {
 
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(rect: pill.insetBy(dx: fontSize * 0.45, dy: 0)).addClip()
-        label.draw(at: NSPoint(x: pill.midX - textSize.width / 2, y: pill.midY - textSize.height / 2))
+        // Center the visible letters, including descenders, inside the white rim.
+        let line = CTLineCreateWithAttributedString(label)
+        let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        context.textPosition = CGPoint(x: pill.midX - bounds.midX, y: pill.midY - bounds.midY)
+        CTLineDraw(line, context)
         NSGraphicsContext.restoreGraphicsState()
     }
 }

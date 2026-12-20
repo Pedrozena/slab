@@ -60,6 +60,13 @@ public struct ShortcutBundle: Hashable, Sendable {
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
         try config.encoded().write(to: configURL, options: .atomic)
     }
+
+    public func writeIcon(_ icns: Data) throws {
+        try icns.write(to: iconURL)
+        // macOS can put a bundle icon inside a second, smaller tile. Use the same
+        // Finder icon as the clone, keeping the bundle icon for volumes without resource forks.
+        try? FinderIcon.set(icns: icns, on: url)
+    }
 }
 
 /// Small file helpers that never follow symlinks unless asked to.
