@@ -5,6 +5,8 @@ public struct LaunchPlan: Equatable {
     public enum Kind: Equatable {
         /// Replace the launcher process with `executablePath`.
         case exec
+        /// Replace the launcher in place, with a Launch Services fallback for the signed copy.
+        case spawnCopy(fallback: URL)
         /// Let macOS attribute privacy requests to this bundle in a fresh instance.
         case openApplication(URL)
     }
@@ -136,11 +138,13 @@ public enum LaunchPlanner {
                 environmentOverrides: overrides
             )
         case .clonedIdentity:
-            // With exec, macOS can attribute microphone, camera and screen requests
-            // to SlabLauncher. Launch the signed copy by URL, even with the original open.
             let app = AppClone.appURL(shortcut: shortcut, config: config, target: target)
-            let clone = TargetApp.executableURL(ofAppAt: app, named: target.executableName)
-            return LaunchPlan(kind: .openApplication(app), executablePath: clone.path, arguments: arguments, environmentOverrides: overrides)
+            return LaunchPlan(
+                kind: .spawnCopy(fallback: app),
+                executablePath: shortcut.macOS.appendingPathComponent(target.executableName).path,
+                arguments: arguments,
+                environmentOverrides: overrides
+            )
         case .originalIdentity, .launchServices:
             return LaunchPlan(kind: .openApplication(target.url), executablePath: target.executableURL.path, arguments: arguments, environmentOverrides: overrides)
         }

@@ -87,8 +87,7 @@ final class LinkHandler: NSObject, NSApplicationDelegate {
 
     // MARK: The app's instances
 
-    /// The original app, or one of its copies, running. macOS knows a copy by its bundle but not
-    /// by its process: the launcher became the copy, and the process stays filed under the shortcut.
+    /// The original app, a shortcut running its copy, or a separately launched inner bundle.
     private struct Instance {
         let bundle: URL
         let executable: String?
@@ -103,6 +102,7 @@ final class LinkHandler: NSObject, NSApplicationDelegate {
             executable = app.executableURL?.path
             pid = app.processIdentifier
             isCopy = AppClone.isCopy(appPath: bundle.path)
+                || (bundle.path != settings.targetPath && ShortcutBundle.isShortcut(bundle))
         }
 
     }
@@ -165,7 +165,7 @@ final class LinkHandler: NSObject, NSApplicationDelegate {
         let recorded = URL(fileURLWithPath: settings.targetPath, isDirectory: true)
         if FileManager.default.fileExists(atPath: recorded.appendingPathComponent("Contents/Info.plist").path) { return recorded }
         if let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: settings.targetBundleIdentifier),
-           !AppClone.isCopy(appPath: found.standardizedFileURL.path) {
+           !AppClone.isCopy(appPath: found.standardizedFileURL.path), !ShortcutBundle.isShortcut(found) {
             return found
         }
         return nil

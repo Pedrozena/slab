@@ -35,6 +35,54 @@ final class AppCloneTests: FolderTestCase {
         XCTAssertEqual(AppClone.executablePaths(shortcut: shortcut, executableName: "Chat"), [copy.path + "/Contents/MacOS/Chat"])
     }
 
+    func testDockLaunchUsesThePinnedBundleAndRefreshesItsResources() throws {
+        for version in ["1", "2"] {
+            var info = target.info
+            info["CFBundleVersion"] = version
+            info["NSMicrophoneUsageDescription"] = "Voice input"
+            try InfoPlistBuilder.write(info, to: target.url.appendingPathComponent("Contents/Info.plist"))
+            try file("Chat.app/Contents/Resources/app.asar", version)
+            target = try TargetApp(url: target.url)
+            let clone = try AppClone.prepare(shortcut: shortcut, config: config, target: target)
+            let plan = try LaunchPlanner.plan(shortcut: shortcut, config: config, target: target)
+            let path = shortcut.macOS.appendingPathComponent("Chat").path
+            XCTAssertEqual(plan.executablePath, path, "The running app must use the same bundle as the Dock shortcut")
+            XCTAssertEqual(FileLinks.linkDestination(path), clone.path + "/Contents/MacOS/Chat")
+            XCTAssertEqual(FileLinks.linkDestination(shortcut.contents.path + "/Frameworks"), clone.path + "/Contents/Frameworks")
+            let archive = shortcut.resources.appendingPathComponent("app.asar")
+            XCTAssertTrue(FileLinks.isRegularFile(archive.path), "Electron checks archives relative to the running bundle")
+            XCTAssertEqual(try String(contentsOf: archive), version)
+            let outer = try plist(shortcut.infoPlist)
+            XCTAssertEqual(outer["CFBundleIdentifier"] as? String, target.bundleIdentifier, "Chromium helpers require the original identifier")
+            XCTAssertEqual(outer["CFBundleExecutable"] as? String, ShortcutBundle.launcherName, "Dock relaunch must prepare the profile")
+            XCTAssertEqual(outer["NSMicrophoneUsageDescription"] as? String, "Voice input")
+            XCTAssertEqual(try shortcut.readConfig(), config)
+        }
+    }
+
+    func testLauncherKeepsOneProcessAndPassesTheProfile() throws {
+        try XCTSkipIf(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim") == nil,
+                      "This macOS version uses the Launch Services fallback")
+        let products = Bundle(for: AppCloneTests.self).bundleURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: shortcut.macOS, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: products.appendingPathComponent("SlabLauncher"), to: shortcut.launcherURL)
+        try InfoPlistBuilder.write(InfoPlistBuilder.standalone(config: config, target: target), to: shortcut.infoPlist)
+
+        // The app reports its PID and profile without opening a window or contacting a service.
+        try file("Chat.app/Contents/MacOS/Chat", "#!/bin/sh\necho \"$$ $1\"\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: target.executableURL.path)
+        let launch = Process()
+        launch.executableURL = shortcut.launcherURL
+        let output = Pipe()
+        launch.standardOutput = output
+        try launch.run()
+        let report = output.fileHandleForReading.readDataToEndOfFile()
+        launch.waitUntilExit()
+        XCTAssertEqual(launch.terminationStatus, 0)
+        XCTAssertEqual(String(decoding: report, as: UTF8.self),
+                       "\(launch.processIdentifier) --user-data-dir=\(DataLayout.userData(config.dataURL).path)\n")
+    }
+
     func testPrepareKeepsACopyThatIsUpToDate() throws {
         let copy = try AppClone.prepare(shortcut: shortcut, config: config, target: target)
         let marker = copy.appendingPathComponent("Contents/marker")

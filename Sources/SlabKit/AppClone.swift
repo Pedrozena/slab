@@ -74,6 +74,9 @@ public enum AppClone {
             try fm.moveItem(at: staging, to: current)
         }
 
+        // Launch through the same bundle the user pinned. The executable and its helpers
+        // live inside that bundle, so Chromium can still read them in its sandbox.
+        try BundleMirror.sync(shortcut: shortcut, config: config, target: TargetApp(url: app))
         removeOldCopies(shortcut: shortcut, keeping: current.lastPathComponent, executableName: target.executableName)
         return app
     }

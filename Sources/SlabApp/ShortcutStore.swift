@@ -122,6 +122,8 @@ final class ShortcutStore: ObservableObject {
     func launch(_ shortcut: Shortcut) {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
+        // Several shortcuts can have the same identifier. Open exactly the selected bundle.
+        configuration.allowsRunningApplicationSubstitution = false
         NSWorkspace.shared.openApplication(at: shortcut.url, configuration: configuration) { [weak self] _, error in
             Task { @MainActor in
                 if let error {

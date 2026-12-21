@@ -70,8 +70,8 @@ final class LaunchPlannerTests: FolderTestCase {
         let shortcut = ShortcutBundle(url: url("ChatGPT 2.app"))
         let plan = try LaunchPlanner.plan(shortcut: shortcut, config: config, target: chatGPT, baseEnvironment: [:], realHome: realHome)
         let copy = AppClone.appURL(shortcut: shortcut, config: config, target: chatGPT)
-        XCTAssertEqual(plan.kind, .openApplication(copy), "exec leaves SlabLauncher responsible for ChatGPT's microphone requests")
-        XCTAssertEqual(plan.executablePath, copy.path + "/Contents/MacOS/ChatGPT")
+        XCTAssertEqual(plan.kind, .spawnCopy(fallback: copy), "exec leaves SlabLauncher responsible for ChatGPT's microphone requests")
+        XCTAssertEqual(plan.executablePath, shortcut.url.path + "/Contents/MacOS/ChatGPT")
         XCTAssertEqual(plan.arguments, ["--user-data-dir=\(data)/UserData"])
         XCTAssertEqual(plan.environmentOverrides["CODEX_ELECTRON_USER_DATA_PATH"], data + "/UserData")
         XCTAssertEqual(plan.environmentOverrides["CODEX_HOME"], data + "/Codex")
@@ -88,7 +88,7 @@ final class LaunchPlannerTests: FolderTestCase {
         config.environment = []
         config.dataMode = .shared
         let shared = try LaunchPlanner.plan(shortcut: shortcut, config: config, target: chatGPT, baseEnvironment: [:], realHome: realHome)
-        XCTAssertEqual(shared.kind, .openApplication(copy))
+        XCTAssertEqual(shared.kind, .spawnCopy(fallback: copy))
         XCTAssertNil(shared.environmentOverrides["CODEX_HOME"], "no separation asked for")
         XCTAssertNil(shared.environmentOverrides["CODEX_ELECTRON_USER_DATA_PATH"])
         XCTAssertEqual(shared.arguments, [])
@@ -109,7 +109,7 @@ final class LaunchPlannerTests: FolderTestCase {
         otherConfig.environment = []
         let otherPlan = try LaunchPlanner.plan(shortcut: ShortcutBundle(url: url("Other 2.app")), config: otherConfig, target: other, baseEnvironment: [:], realHome: realHome)
         let otherCopy = AppClone.appURL(shortcut: ShortcutBundle(url: url("Other 2.app")), config: otherConfig, target: other)
-        XCTAssertEqual(otherPlan.kind, .openApplication(otherCopy))
+        XCTAssertEqual(otherPlan.kind, .spawnCopy(fallback: otherCopy))
         XCTAssertTrue(otherPlan.environmentOverrides.keys.allSatisfy { !$0.hasPrefix("CODEX_") }, "\(otherPlan.environmentOverrides.keys.sorted())")
     }
 
@@ -162,8 +162,8 @@ final class LaunchPlannerTests: FolderTestCase {
         let config = makeConfig(.clonedIdentity)
         let plan = try plan(config)
         let copy = AppClone.appURL(shortcut: shortcut, config: config, target: target)
-        XCTAssertEqual(plan.kind, .openApplication(copy))
-        XCTAssertEqual(plan.executablePath, copy.path + "/Contents/MacOS/Claude")
+        XCTAssertEqual(plan.kind, .spawnCopy(fallback: copy))
+        XCTAssertEqual(plan.executablePath, shortcut.url.path + "/Contents/MacOS/Claude")
         XCTAssertTrue(copy.path.hasPrefix(shortcut.clonesFolder.path + "/"))
         XCTAssertEqual(copy.lastPathComponent, "Claude 2.app", "the Dock shows the copy's file name")
         XCTAssertEqual(plan.arguments, ["--user-data-dir=\(data.path)/UserData", "--extra", "--from-open"])
@@ -180,12 +180,13 @@ final class LaunchPlannerTests: FolderTestCase {
         for mode in [LaunchMode.clonedIdentity, .originalIdentity, .launchServices] {
             let config = makeConfig(mode, .home)
             let app = mode == .clonedIdentity ? AppClone.appURL(shortcut: shortcut, config: config, target: target) : target.url
+            let kind: LaunchPlan.Kind = mode == .clonedIdentity ? .spawnCopy(fallback: app) : .openApplication(app)
             let home = try plan(config)
-            XCTAssertEqual(home.kind, .openApplication(app))
+            XCTAssertEqual(home.kind, kind)
             XCTAssertEqual(home.environmentOverrides["HOME"], data.path + "/Home")
             XCTAssertEqual(home.environmentOverrides["CFFIXED_USER_HOME"], data.path + "/Home")
             let firefox = try plan(makeConfig(mode, .firefoxProfile))
-            XCTAssertEqual(firefox.kind, .openApplication(app))
+            XCTAssertEqual(firefox.kind, kind)
             XCTAssertEqual(firefox.arguments, ["--profile", data.path + "/Profile", "--no-remote", "--extra", "--from-open"])
         }
     }
