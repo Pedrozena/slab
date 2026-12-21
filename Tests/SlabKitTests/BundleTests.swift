@@ -133,6 +133,8 @@ final class InfoPlistBuilderTests: FolderTestCase {
         "CFBundleName": "Example",
         "CFBundleIconName": "AppIcon",
         "CFBundleIconFile": "electron.icns",
+        "NSMicrophoneUsageDescription": "Microphone for calls",
+        "NSCameraUsageDescription": "Camera for calls",
         "LSHasLocalizedDisplayName": true,
         "CFBundleURLTypes": [["CFBundleURLSchemes": ["example"]]],
         "CFBundleDocumentTypes": [["CFBundleTypeName": "Doc"]],
@@ -149,6 +151,8 @@ final class InfoPlistBuilderTests: FolderTestCase {
         XCTAssertEqual(info["CFBundleDisplayName"] as? String, config.name)
         XCTAssertEqual(info["CFBundleName"] as? String, "Example", "kept: Electron names its helper apps after it")
         XCTAssertEqual(info["CFBundleIconFile"] as? String, ShortcutBundle.iconName)
+        XCTAssertEqual(info["NSMicrophoneUsageDescription"] as? String, "Microphone for calls")
+        XCTAssertEqual(info["NSCameraUsageDescription"] as? String, "Camera for calls")
         XCTAssertNil(info["CFBundleIconName"])
         XCTAssertNil(info["LSHasLocalizedDisplayName"])
         XCTAssertNil(info["CFBundleURLTypes"])

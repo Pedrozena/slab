@@ -14,7 +14,7 @@ public enum LaunchMode: String, Codable, CaseIterable, Identifiable, Sendable {
     /// and while it runs, opening the original app brings this instance forward.
     /// Copies are told apart by their data folder; see `ShortcutConfig.opened(_:)`.
     case originalIdentity
-    /// Asks macOS for a new instance of the original app (`open -n`). The launcher quits at once.
+    /// Like originalIdentity, with the launcher hidden from the Dock.
     case launchServices
 
     public var id: String { rawValue }
@@ -35,9 +35,9 @@ public enum LaunchMode: String, Codable, CaseIterable, Identifiable, Sendable {
         case .clonedIdentity:
             return "Keeps an untouched copy of the original app inside the shortcut and runs it, so the copy gets its own Dock icon, with the shortcut's icon and name, and the original app opens and quits on its own. The copy takes no extra disk space on the same APFS volume and is made again when the app updates. Works with Electron and Chromium apps, Claude included."
         case .originalIdentity:
-            return "Runs the original program directly. The Dock shows the copy with the original icon, and while the copy is open, opening the original app from the Dock brings the copy forward instead. Works with every app."
+            return "Asks macOS to start another instance of the installed app with this shortcut’s data settings. Both instances use the original icon and privacy permissions."
         case .launchServices:
-            return "Asks macOS to open one more instance of the original app (like open -n), then the shortcut quits. The Dock behaves as with “Run as the original app”, and macOS may ignore a separate home folder."
+            return "Works like “Run as the original app” and keeps the launcher out of the Dock during startup."
         }
     }
 }

@@ -5,8 +5,8 @@ public struct LaunchPlan: Equatable {
     public enum Kind: Equatable {
         /// Replace the launcher process with `executablePath`.
         case exec
-        /// Run `/usr/bin/open -n -a <app>` and quit.
-        case open(appPath: String)
+        /// Let macOS attribute privacy requests to this bundle in a fresh instance.
+        case openApplication(URL)
     }
 
     public var kind: Kind
@@ -19,17 +19,6 @@ public struct LaunchPlan: Equatable {
     /// The complete environment for `exec`: `base` with the overrides applied.
     public func environment(base: [String: String]) -> [String: String] {
         base.merging(environmentOverrides) { _, new in new }
-    }
-
-    /// The `open` command line for `.open`.
-    public var openArguments: [String] {
-        guard case .open(let appPath) = kind else { return [] }
-        var result = ["-n", "-a", appPath]
-        for (name, value) in environmentOverrides.sorted(by: { $0.key < $1.key }) {
-            result += ["--env", "\(name)=\(value)"]
-        }
-        if !arguments.isEmpty { result += ["--args"] + arguments }
-        return result
     }
 }
 
@@ -147,15 +136,13 @@ public enum LaunchPlanner {
                 environmentOverrides: overrides
             )
         case .clonedIdentity:
-            // The copy is the original app at another path: same bundle identifier, same signature.
-            if let identifier = target.bundleIdentifier { overrides["__CFBundleIdentifier"] = identifier }
-            let clone = TargetApp.executableURL(ofAppAt: AppClone.appURL(shortcut: shortcut, config: config, target: target), named: target.executableName)
-            return LaunchPlan(kind: .exec, executablePath: clone.path, arguments: arguments, environmentOverrides: overrides)
-        case .originalIdentity:
-            if let identifier = target.bundleIdentifier { overrides["__CFBundleIdentifier"] = identifier }
-            return LaunchPlan(kind: .exec, executablePath: target.executableURL.path, arguments: arguments, environmentOverrides: overrides)
-        case .launchServices:
-            return LaunchPlan(kind: .open(appPath: target.url.path), executablePath: "/usr/bin/open", arguments: arguments, environmentOverrides: overrides)
+            // With exec, macOS can attribute microphone, camera and screen requests
+            // to SlabLauncher. Launch the signed copy by URL, even with the original open.
+            let app = AppClone.appURL(shortcut: shortcut, config: config, target: target)
+            let clone = TargetApp.executableURL(ofAppAt: app, named: target.executableName)
+            return LaunchPlan(kind: .openApplication(app), executablePath: clone.path, arguments: arguments, environmentOverrides: overrides)
+        case .originalIdentity, .launchServices:
+            return LaunchPlan(kind: .openApplication(target.url), executablePath: target.executableURL.path, arguments: arguments, environmentOverrides: overrides)
         }
     }
 }

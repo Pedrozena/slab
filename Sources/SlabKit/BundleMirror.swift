@@ -52,7 +52,7 @@ public enum InfoPlistBuilder {
             "NSHighResolutionCapable": true,
         ]
         if let environment = target.info["LSEnvironment"] { info["LSEnvironment"] = environment }
-        // The launcher only calls `open` and quits, so it should not show up in the Dock.
+        // Keep the launcher out of the Dock while Launch Services opens the app.
         if config.launchMode == .launchServices { info["LSUIElement"] = true }
         info[ShortcutBundle.infoPlistMarkerKey] = marker(config)
         return info

@@ -69,6 +69,9 @@ final class LaunchPlannerTests: FolderTestCase {
                             launchMode: .clonedIdentity, dataMode: .chromiumProfile, dataPath: data)
         let shortcut = ShortcutBundle(url: url("ChatGPT 2.app"))
         let plan = try LaunchPlanner.plan(shortcut: shortcut, config: config, target: chatGPT, baseEnvironment: [:], realHome: realHome)
+        let copy = AppClone.appURL(shortcut: shortcut, config: config, target: chatGPT)
+        XCTAssertEqual(plan.kind, .openApplication(copy), "exec leaves SlabLauncher responsible for ChatGPT's microphone requests")
+        XCTAssertEqual(plan.executablePath, copy.path + "/Contents/MacOS/ChatGPT")
         XCTAssertEqual(plan.arguments, ["--user-data-dir=\(data)/UserData"])
         XCTAssertEqual(plan.environmentOverrides["CODEX_ELECTRON_USER_DATA_PATH"], data + "/UserData")
         XCTAssertEqual(plan.environmentOverrides["CODEX_HOME"], data + "/Codex")
@@ -85,6 +88,7 @@ final class LaunchPlannerTests: FolderTestCase {
         config.environment = []
         config.dataMode = .shared
         let shared = try LaunchPlanner.plan(shortcut: shortcut, config: config, target: chatGPT, baseEnvironment: [:], realHome: realHome)
+        XCTAssertEqual(shared.kind, .openApplication(copy))
         XCTAssertNil(shared.environmentOverrides["CODEX_HOME"], "no separation asked for")
         XCTAssertNil(shared.environmentOverrides["CODEX_ELECTRON_USER_DATA_PATH"])
         XCTAssertEqual(shared.arguments, [])
@@ -94,6 +98,7 @@ final class LaunchPlannerTests: FolderTestCase {
         config.launchMode = .originalIdentity
         config.dataMode = .chromiumProfile
         let original = try LaunchPlanner.plan(shortcut: shortcut, config: config, target: chatGPT, baseEnvironment: [:], realHome: realHome)
+        XCTAssertEqual(original.kind, .openApplication(chatGPT.url))
         XCTAssertNil(original.environmentOverrides["CODEX_SPARKLE_ENABLED"])
         XCTAssertEqual(original.environmentOverrides["CODEX_HOME"], data + "/Codex")
 
@@ -103,6 +108,8 @@ final class LaunchPlannerTests: FolderTestCase {
                                       launchMode: .clonedIdentity, dataMode: .chromiumProfile, dataPath: url("Data/Other 2").path)
         otherConfig.environment = []
         let otherPlan = try LaunchPlanner.plan(shortcut: ShortcutBundle(url: url("Other 2.app")), config: otherConfig, target: other, baseEnvironment: [:], realHome: realHome)
+        let otherCopy = AppClone.appURL(shortcut: ShortcutBundle(url: url("Other 2.app")), config: otherConfig, target: other)
+        XCTAssertEqual(otherPlan.kind, .openApplication(otherCopy))
         XCTAssertTrue(otherPlan.environmentOverrides.keys.allSatisfy { !$0.hasPrefix("CODEX_") }, "\(otherPlan.environmentOverrides.keys.sorted())")
     }
 
@@ -146,35 +153,48 @@ final class LaunchPlannerTests: FolderTestCase {
 
     func testOriginalIdentity() throws {
         let plan = try plan(makeConfig(.originalIdentity))
-        XCTAssertEqual(plan.kind, .exec)
+        XCTAssertEqual(plan.kind, .openApplication(target.url))
         XCTAssertEqual(plan.executablePath, target.executableURL.path)
-        XCTAssertEqual(plan.environmentOverrides["__CFBundleIdentifier"], TargetApp.claudeDesktopBundleIdentifier)
+        XCTAssertNil(plan.environmentOverrides["__CFBundleIdentifier"])
     }
 
     func testClonedIdentityRunsTheCopy() throws {
         let config = makeConfig(.clonedIdentity)
         let plan = try plan(config)
         let copy = AppClone.appURL(shortcut: shortcut, config: config, target: target)
-        XCTAssertEqual(plan.kind, .exec)
+        XCTAssertEqual(plan.kind, .openApplication(copy))
         XCTAssertEqual(plan.executablePath, copy.path + "/Contents/MacOS/Claude")
         XCTAssertTrue(copy.path.hasPrefix(shortcut.clonesFolder.path + "/"))
         XCTAssertEqual(copy.lastPathComponent, "Claude 2.app", "the Dock shows the copy's file name")
-        XCTAssertEqual(plan.arguments.first, "--user-data-dir=\(data.path)/UserData")
-        XCTAssertEqual(plan.environmentOverrides["__CFBundleIdentifier"], TargetApp.claudeDesktopBundleIdentifier)
+        XCTAssertEqual(plan.arguments, ["--user-data-dir=\(data.path)/UserData", "--extra", "--from-open"])
+        XCTAssertEqual(plan.environmentOverrides["CLAUDE_CONFIG_DIR"], data.path + "/ClaudeCode")
+        XCTAssertEqual(plan.environmentOverrides["FOO"], "bar")
+        XCTAssertNil(plan.environmentOverrides["__CFBundleIdentifier"])
         XCTAssertFalse(
             FileLinks.exists(realHome.path + "/Library/Caches/\(TargetApp.claudeDesktopBundleIdentifier).ShipIt"),
             "the copy shares the original app's identifier, so its updater is left alone"
         )
     }
 
+    func testBundleLaunchPreservesPrivateHomeAndFirefoxProfile() throws {
+        for mode in [LaunchMode.clonedIdentity, .originalIdentity, .launchServices] {
+            let config = makeConfig(mode, .home)
+            let app = mode == .clonedIdentity ? AppClone.appURL(shortcut: shortcut, config: config, target: target) : target.url
+            let home = try plan(config)
+            XCTAssertEqual(home.kind, .openApplication(app))
+            XCTAssertEqual(home.environmentOverrides["HOME"], data.path + "/Home")
+            XCTAssertEqual(home.environmentOverrides["CFFIXED_USER_HOME"], data.path + "/Home")
+            let firefox = try plan(makeConfig(mode, .firefoxProfile))
+            XCTAssertEqual(firefox.kind, .openApplication(app))
+            XCTAssertEqual(firefox.arguments, ["--profile", data.path + "/Profile", "--no-remote", "--extra", "--from-open"])
+        }
+    }
+
     func testLaunchServices() throws {
         let plan = try plan(makeConfig(.launchServices))
-        XCTAssertEqual(plan.kind, .open(appPath: target.url.path))
-        let arguments = plan.openArguments
-        XCTAssertEqual(Array(arguments.prefix(3)), ["-n", "-a", target.url.path])
-        XCTAssertTrue(arguments.contains("FOO=bar"))
-        let index = try XCTUnwrap(arguments.firstIndex(of: "--args"))
-        XCTAssertEqual(Array(arguments[(index + 1)...]), ["--user-data-dir=\(data.path)/UserData", "--extra", "--from-open"])
+        XCTAssertEqual(plan.kind, .openApplication(target.url))
+        XCTAssertEqual(plan.environmentOverrides["FOO"], "bar")
+        XCTAssertEqual(plan.arguments, ["--user-data-dir=\(data.path)/UserData", "--extra", "--from-open"])
     }
 }
 

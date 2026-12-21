@@ -142,9 +142,7 @@ final class ShortcutStore: ObservableObject {
         let canTell: Bool
         switch config.launchMode {
         case .ownIdentity, .clonedIdentity: canTell = true
-        case .originalIdentity: canTell = config.dataMode != .shared
-        // macOS may leave the separate home out of a new instance's environment.
-        case .launchServices: canTell = config.dataMode == .chromiumProfile || config.dataMode == .firefoxProfile
+        case .originalIdentity, .launchServices: canTell = config.dataMode != .shared
         }
         guard canTell else { return }
         Task { @MainActor in
@@ -457,8 +455,8 @@ final class ShortcutDraft: ObservableObject {
                 result.append("This data folder is also used by \(sharing.joined(separator: ", ")). Both will show the same account and should not run at the same time.")
             }
         }
-        if launchMode == .launchServices, dataMode == .home {
-            result.append("macOS may ignore a separate home folder when it opens the app itself. Prefer “\(target.recommendedLaunchMode.title)” or “\(LaunchMode.originalIdentity.title)”.")
+        if launchMode != .ownIdentity, dataMode == .home, !targetIsSandboxed {
+            result.append("Some apps ignore a separate home folder. Check the account in the copy before using it.")
         }
         if !iconImagePath.isEmpty, customIcon == nil {
             result.append("The icon's picture is missing: \(iconImagePath). The shortcut will use \(target.displayName)'s icon.")

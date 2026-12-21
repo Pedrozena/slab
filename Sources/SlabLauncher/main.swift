@@ -1,9 +1,8 @@
 // The executable inside every shortcut (Contents/MacOS/SlabLauncher).
 //
-// Launch Services starts it when the shortcut is opened. It reads the shortcut's settings,
-// refreshes the links to the original app, prepares the data folder, and then replaces itself
-// with the original app's executable (execve), so no extra process stays behind.
+// Prepare the shortcut's data and start the app directly or through Launch Services.
 
+import AppKit
 import CoreFoundation
 import SlabKit
 import Foundation
@@ -87,18 +86,15 @@ case .exec:
     let reason = String(cString: strerror(errno))
     fail("\(config.name) cannot start", SlabError.execFailed(plan.executablePath, reason).localizedDescription)
 
-case .open:
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    process.arguments = plan.openArguments
-    do {
-        try process.run()
-        process.waitUntilExit()
-    } catch {
-        fail("\(config.name) cannot start", error.localizedDescription)
+case .openApplication(let app):
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.createsNewApplicationInstance = true
+    configuration.arguments = plan.arguments
+    // Keep environment values out of the command line.
+    configuration.environment = plan.environmentOverrides
+    NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, error in
+        if let error { fail("\(config.name) cannot start", error.localizedDescription) }
+        exit(0)
     }
-    if process.terminationStatus != 0 {
-        fail("\(config.name) cannot start", "macOS could not open \(target.url.path) (open exited with \(process.terminationStatus)).")
-    }
-    exit(0)
+    dispatchMain()
 }
