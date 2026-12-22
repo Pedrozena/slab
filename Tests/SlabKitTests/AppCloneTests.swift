@@ -66,12 +66,18 @@ final class AppCloneTests: FolderTestCase {
         XCTAssertTrue(AppClone.stamp(for: target).hasPrefix("1.2--3-_"))
     }
 
-    func testTheCopyCarriesTheShortcutsIcon() throws {
+    func testShortcutAndCopyUseTheSameFinderIcon() throws {
         let icns = Data("icns".utf8) + Data([0, 0, 0, 12]) + Data("data".utf8)
-        try FileManager.default.createDirectory(at: shortcut.resources, withIntermediateDirectories: true)
-        try icns.write(to: shortcut.iconURL)
+        try shortcut.writeIcon(icns)
         let copy = try AppClone.prepare(shortcut: shortcut, config: config, target: target)
-        XCTAssertTrue(FinderIcon.isSet(on: copy))
+
+        XCTAssertEqual(try Data(contentsOf: shortcut.iconURL), icns)
+        for app in [shortcut.url, copy] {
+            XCTAssertTrue(FinderIcon.isSet(on: app), app.path)
+            let file = app.appendingPathComponent(FinderIcon.fileName)
+            let fork = try Data(contentsOf: file.appendingPathComponent("..namedfork/rsrc"))
+            XCTAssertEqual(fork, FinderIcon.resourceFork(icns: icns))
+        }
         XCTAssertFalse(FinderIcon.isSet(on: target.url), "the original app is never touched")
 
         // An updater that swaps the copy for a new one takes the icon with it.
