@@ -199,6 +199,14 @@ extension AppClone {
         return URL(fileURLWithPath: String(path[..<marker.upperBound]) + parts[0] + "/" + parts[1], isDirectory: true)
     }
 
+    /// The Dock sees the shortcut, but the kernel reports the executable inside its signed copy.
+    public static func isCopy(appPath: String, executablePath: String?) -> Bool {
+        if isCopy(appPath: appPath) { return true }
+        guard let executablePath, let copy = copyApp(containing: executablePath) else { return false }
+        return copy.path.hasPrefix(appPath + "/Contents/Clone/")
+            && executablePath.hasPrefix(copy.path + "/Contents/MacOS/")
+    }
+
     /// Whether the app at `path` is a shortcut's copy, judged from the path alone.
     public static func isCopy(appPath path: String) -> Bool {
         var trimmed = path

@@ -101,8 +101,7 @@ final class LinkHandler: NSObject, NSApplicationDelegate {
             self.bundle = bundle
             executable = app.executableURL?.path
             pid = app.processIdentifier
-            isCopy = AppClone.isCopy(appPath: bundle.path)
-                || (bundle.path != settings.targetPath && ShortcutBundle.isShortcut(bundle))
+            isCopy = AppClone.isCopy(appPath: bundle.path, executablePath: RunningProcesses.executablePath(of: pid))
         }
 
     }
@@ -162,13 +161,9 @@ final class LinkHandler: NSObject, NSApplicationDelegate {
 
     /// The original app. Never a copy: started on its own, a copy would use the original app's data.
     private func originalApp() -> URL? {
-        let recorded = URL(fileURLWithPath: settings.targetPath, isDirectory: true)
-        if FileManager.default.fileExists(atPath: recorded.appendingPathComponent("Contents/Info.plist").path) { return recorded }
-        if let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: settings.targetBundleIdentifier),
-           !AppClone.isCopy(appPath: found.standardizedFileURL.path), !ShortcutBundle.isShortcut(found) {
-            return found
-        }
-        return nil
+        // A lookup by identifier can also return a shortcut. Only trust the recorded installation.
+        NSWorkspace.shared.urlsForApplications(withBundleIdentifier: settings.targetBundleIdentifier)
+            .first { $0.standardizedFileURL.path == settings.targetPath }
     }
 
     // MARK: Links
@@ -209,8 +204,8 @@ final class LinkHandler: NSObject, NSApplicationDelegate {
         if url == ownURL { return .this }
         // A copy has the app's identifier. Not read from the copy, which may sit in a guarded folder.
         if AppClone.isCopy(appPath: url.path) { return .app }
-        let identifier = Bundle(url: url)?.bundleIdentifier ?? ""
-        return identifier.caseInsensitiveCompare(settings.targetBundleIdentifier) == .orderedSame ? .app : .other
+        let candidates = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: settings.targetBundleIdentifier)
+        return candidates.contains { $0.standardizedFileURL.path == url.path } ? .app : .other
     }
 
     /// Takes the links from the app. An app the person chose for them instead is left alone.

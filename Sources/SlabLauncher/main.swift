@@ -29,6 +29,7 @@ func cStrings(_ strings: [String]) -> [UnsafeMutablePointer<CChar>?] {
 }
 
 let shortcut = ShortcutBundle(url: Bundle.main.bundleURL)
+CopyRegistration.watchIfNeeded(shortcut)
 let shortcutName = shortcut.url.deletingPathExtension().lastPathComponent
 
 let config: ShortcutConfig
@@ -56,6 +57,12 @@ do {
         try BundleMirror.sync(shortcut: shortcut, config: config, target: target)
     }
     if config.launchMode == .clonedIdentity {
+        // The link handler can give links back only to a registered installation.
+        if let identifier = target.bundleIdentifier,
+           !NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier).contains(where: { $0.standardizedFileURL == target.url }) {
+            BundleMirror.register(target.url)
+        }
+        try CopyRegistration.start(shortcut, config: config)
         try AppClone.prepare(shortcut: shortcut, config: config, target: target)
         // Without the link handler the copy still runs; its links then open in the original app.
         if config.routesLinks, !LinkRouter.schemes(of: target).isEmpty,

@@ -30,8 +30,12 @@ public enum AppClone {
     /// Where the copy of the installed build of `target` is, or will be. Its file name is the
     /// shortcut's name, because that is what the Dock shows under the icon.
     public static func appURL(shortcut: ShortcutBundle, config: ShortcutConfig, target: TargetApp) -> URL {
+        appURL(shortcut: shortcut, config: config, stamp: stamp(for: target))
+    }
+
+    public static func appURL(shortcut: ShortcutBundle, config: ShortcutConfig, stamp: String) -> URL {
         shortcut.clonesFolder
-            .appendingPathComponent(stamp(for: target), isDirectory: true)
+            .appendingPathComponent(stamp, isDirectory: true)
             .appendingPathComponent(Slab.sanitizedFileName(config.name) + ".app", isDirectory: true)
     }
 

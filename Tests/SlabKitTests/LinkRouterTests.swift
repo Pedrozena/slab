@@ -119,6 +119,17 @@ final class LinkRouterTests: FolderTestCase {
         XCTAssertNil(AppClone.copyApp(containing: "/Applications/Chat Work.app/Contents/Clone//Chat Work.app"))
     }
 
+    func testRunningShortcutIsRecognizedWithoutReadingItsBundle() {
+        let shortcut = "/Users/example/Desktop/Chat Work.app"
+        let copy = shortcut + "/Contents/Clone/1_2_3/Chat Work.app"
+        let executable = copy + "/Contents/MacOS/Chat"
+        XCTAssertTrue(AppClone.isCopy(appPath: shortcut, executablePath: executable))
+        XCTAssertTrue(AppClone.isCopy(appPath: copy, executablePath: nil))
+        XCTAssertFalse(AppClone.isCopy(appPath: "/Applications/Chat.app", executablePath: executable))
+        XCTAssertFalse(AppClone.isCopy(appPath: shortcut, executablePath: nil))
+        XCTAssertFalse(AppClone.isCopy(appPath: shortcut, executablePath: copy + "/Contents/Frameworks/Helper.app/Contents/MacOS/Helper"))
+    }
+
     func testTheCopyMadeForAShortcutIsKnownByItsPath() throws {
         let shortcut = ShortcutBundle(url: url("Shortcuts/Chat Work.app"))
         let config = config(name: "Chat Work", target: target.url, targetBundleIdentifier: target.bundleIdentifier, launchMode: .clonedIdentity)

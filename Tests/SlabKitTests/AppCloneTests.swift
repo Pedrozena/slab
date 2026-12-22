@@ -17,6 +17,11 @@ final class AppCloneTests: FolderTestCase {
         try shortcut.writeConfig(config)
     }
 
+    func testAnUnopenedCopyDoesNotClaimTheOriginalIdentifier() {
+        let info = InfoPlistBuilder.standalone(config: config, target: target)
+        XCTAssertEqual(info["CFBundleIdentifier"] as? String, config.bundleIdentifier)
+    }
+
     func testPrepareCopiesTheWholeApp() throws {
         let copy = try AppClone.prepare(shortcut: shortcut, config: config, target: target)
         XCTAssertEqual(copy, AppClone.appURL(shortcut: shortcut, config: config, target: target))
@@ -81,6 +86,11 @@ final class AppCloneTests: FolderTestCase {
         XCTAssertEqual(launch.terminationStatus, 0)
         XCTAssertEqual(String(decoding: report, as: UTF8.self),
                        "\(launch.processIdentifier) --user-data-dir=\(DataLayout.userData(config.dataURL).path)\n")
+        // Even a copy without URL schemes must release the original app's identifier on exit.
+        let deadline = Date().addingTimeInterval(5)
+        while try plist(shortcut.infoPlist)["CFBundleIdentifier"] as? String != config.bundleIdentifier,
+              Date() < deadline { usleep(20_000) }
+        XCTAssertEqual(try plist(shortcut.infoPlist)["CFBundleIdentifier"] as? String, config.bundleIdentifier)
     }
 
     func testPrepareKeepsACopyThatIsUpToDate() throws {

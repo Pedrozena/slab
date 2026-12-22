@@ -40,7 +40,10 @@ public enum InfoPlistBuilder {
     /// Info.plist for the modes where the shortcut is only a launcher.
     public static func standalone(config: ShortcutConfig, target: TargetApp) -> [String: Any] {
         if config.launchMode == .clonedIdentity {
-            return mirrored(from: target.info, config: config)
+            // Only the running copy needs the original identifier for Chromium IPC.
+            var info = mirrored(from: target.info, config: config)
+            info["CFBundleIdentifier"] = config.bundleIdentifier
+            return info
         }
         var info: [String: Any] = [
             "CFBundleIdentifier": config.bundleIdentifier,
