@@ -87,8 +87,7 @@ final class LinkHandler: NSObject, NSApplicationDelegate {
 
     // MARK: The app's instances
 
-    /// The original app, or one of its copies, running. macOS knows a copy by its bundle but not
-    /// by its process: the launcher became the copy, and the process stays filed under the shortcut.
+    /// The original app, a shortcut running its copy, or a separately launched inner bundle.
     private struct Instance {
         let bundle: URL
         let executable: String?
@@ -102,7 +101,9 @@ final class LinkHandler: NSObject, NSApplicationDelegate {
             self.bundle = bundle
             executable = app.executableURL?.path
             pid = app.processIdentifier
-            isCopy = AppClone.isCopy(appPath: bundle.path)
+            // macOS can list a copy that replaced its launcher with pid -1; then ask the kernel by path.
+            let process = pid > 0 ? pid : executable.flatMap { RunningProcesses.pids(runningAnyOf: [$0])[$0]?.first }
+            isCopy = AppClone.isCopy(appPath: bundle.path, executablePath: process.flatMap(RunningProcesses.executablePath(of:)))
         }
 
     }
@@ -162,13 +163,9 @@ final class LinkHandler: NSObject, NSApplicationDelegate {
 
     /// The original app. Never a copy: started on its own, a copy would use the original app's data.
     private func originalApp() -> URL? {
-        let recorded = URL(fileURLWithPath: settings.targetPath, isDirectory: true)
-        if FileManager.default.fileExists(atPath: recorded.appendingPathComponent("Contents/Info.plist").path) { return recorded }
-        if let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: settings.targetBundleIdentifier),
-           !AppClone.isCopy(appPath: found.standardizedFileURL.path) {
-            return found
-        }
-        return nil
+        // A lookup by identifier can also return a shortcut. Only trust the recorded installation.
+        NSWorkspace.shared.urlsForApplications(withBundleIdentifier: settings.targetBundleIdentifier)
+            .first { $0.standardizedFileURL.path == settings.targetPath }
     }
 
     // MARK: Links
@@ -209,8 +206,8 @@ final class LinkHandler: NSObject, NSApplicationDelegate {
         if url == ownURL { return .this }
         // A copy has the app's identifier. Not read from the copy, which may sit in a guarded folder.
         if AppClone.isCopy(appPath: url.path) { return .app }
-        let identifier = Bundle(url: url)?.bundleIdentifier ?? ""
-        return identifier.caseInsensitiveCompare(settings.targetBundleIdentifier) == .orderedSame ? .app : .other
+        let candidates = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: settings.targetBundleIdentifier)
+        return candidates.contains { $0.standardizedFileURL.path == url.path } ? .app : .other
     }
 
     /// Takes the links from the app. An app the person chose for them instead is left alone.

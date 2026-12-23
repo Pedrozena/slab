@@ -108,7 +108,7 @@ public enum FileLinks {
     ///
     /// - Returns: whether anything changed.
     @discardableResult
-    public static func mirror(source: URL, into directory: URL, shouldLink: (String) -> Bool) throws -> Bool {
+    public static func mirror(source: URL, into directory: URL, managedRoot: URL? = nil, shouldLink: (String) -> Bool) throws -> Bool {
         let fm = FileManager.default
         var changed = false
         if !isDirectory(directory.path) {
@@ -123,7 +123,8 @@ public enum FileLinks {
             let item = directory.appendingPathComponent(name).path
             guard let destination = linkDestination(item) else { continue }
             let expected = sourcePath + "/" + name
-            let isManaged = destination == expected || destination.hasPrefix(sourcePath + "/")
+            // A clone changes its source directory on each app update.
+            let isManaged = destination.hasPrefix((managedRoot?.path ?? sourcePath) + "/")
             guard isManaged else { continue }
             if destination != expected || !sourceNames.contains(name) || !shouldLink(name) {
                 try fm.removeItem(atPath: item)

@@ -56,6 +56,14 @@ Each shortcut keeps its data in `~/Library/Application Support/Slab/Data/<name>`
 
 A shortcut carries its own copy of Slab's launcher. Updating Slab with Check for Updates or the scripts rebuilds the shortcuts that aren't open; for the others, select each one and click **Save** (Slab says when a shortcut was made by another version), or run `slab update`.
 
+### Microphone, camera and screen sharing
+
+Open the shortcut and start the call, dictation or screen share from the copy. If macOS asks for access, choose whether to allow it. In a browser, the site may also ask for access in each profile.
+
+In **System Settings › Privacy & Security**, check **Microphone**, **Camera** or **Screen & System Audio Recording**. For Electron, Chromium and Firefox apps with the default settings, look for the original app. One permission can apply to several copies, each with a separate profile. Native apps in **Own Dock icon** mode can appear under the shortcut's name.
+
+If an older shortcut reports a permission error, quit the copy, select its shortcut in the updated Slab, click **Save**, then reopen the shortcut. This keeps the data folder you selected.
+
 ### The icon
 
 - **Icon label**: a short text on a colored pill across the bottom of the icon.
@@ -67,7 +75,7 @@ A shortcut carries its own copy of Slab's launcher. Updating Slab with Check for
 - Sign in once in each copy: each keeps its own account, chats and settings.
 - Sign in from the copy itself, whether the other Claude is open or not. A sign-in started in a copy ends in that copy, and while a copy is open, Claude's links (`claude://…`) go to the Claude you used last (see [Links](#links)).
 - Each copy has its own Dock icon, with the shortcut's icon and name, and the original Claude opens and quits on its own.
-- To keep a copy in the Dock, drag the shortcut there from the Finder. Keep in Dock on the running icon pins the copy of Claude inside the shortcut, which opens with the original Claude's data.
+- To keep a copy in the Dock, drag the shortcut there from Finder. If you pinned an older copy from inside `Contents/Clone`, remove that icon first.
 - Claude Code inside a copy keeps its settings and history in the copy's data folder instead of `~/.claude`. You can turn this off per shortcut.
 - Claude in Chrome stays paired with the original Claude only.
 - To update Claude, update the original app. Each copy picks up the new version the next time it opens.
@@ -95,7 +103,7 @@ Slab is for accounts that are yours to use, such as a personal and a work accoun
 
 ## How it works
 
-A shortcut is a small app bundle. Its executable is a launcher (`SlabLauncher`) that reads the shortcut's settings, prepares the data folder and then replaces itself with the original app's program (`execve`), so the app runs as usual in the same process.
+A shortcut is a small app bundle. Its launcher (`SlabLauncher`) reads the settings and prepares the data folder. Both **Own Dock icon** modes start the program through the shortcut. The other modes ask macOS to open a new instance of the installed app.
 
 ### Keeping data apart
 
@@ -114,24 +122,18 @@ The private home links every item of your real home back in, so your files, SSH 
 
 - **Own Dock icon** (default for native apps): the shortcut contains links to the original app's files and runs its program from inside the shortcut, so macOS sees a separate app with its own name, icon and bundle identifier. The original app can open and quit on its own.
 - **Own Dock icon, from a copy of the app** (default for Electron and Chromium apps): the shortcut keeps an untouched copy of the original app in `Contents/Clone` and runs it. See below.
-- **Run as the original app** (default for Firefox apps): the launcher runs the original program from its real location. The Dock shows the copy with the original icon, and while it is open, clicking the original app in the Dock brings the copy forward.
-- **New instance through macOS**: asks macOS for one more instance of the app (`open -n`) and quits.
+- **Run as the original app** (default for Firefox apps) opens a new instance of the installed app with the shortcut's data settings. The Dock shows the original icon.
+- **New instance through macOS** does the same and keeps the launcher out of the Dock during startup.
 
 ### Electron and Chromium apps
 
-These apps can't use the links of **Own Dock icon**. Chromium starts its helper processes (GPU, network, renderers) from the bundle its executable really is in, which is the original app, while its sandbox only lets them read the bundle macOS says the app was started from, which is the shortcut. The helpers can't read their own files and crash at launch. Slab refuses that combination.
+To update an existing shortcut, quit the copy and click **Save** in Slab or run `slab update`. Keep the shortcut from Finder in the Dock. Its icon now represents the running copy too. Clicking it again brings the same copy forward.
 
-Changing a copy of the app doesn't work either: with another name or bundle identifier in its `Info.plist`, the code signature no longer matches and macOS refuses to start it.
+Slab keeps the signed app inside `Contents/Clone` and starts its executable through a link in the shortcut’s `Contents/MacOS` folder. This gives the Dock the same path for launch and relaunch. The shortcut keeps the app’s bundle identifier so Chromium can communicate with its helpers. Electron checks archive paths, so Slab copies the `.asar` files into the shortcut’s Resources folder.
 
-So the copy is left exactly as it is:
+On APFS, copies on the same volume share disk blocks. Slab refreshes the copy when it detects an update to the original app.
 
-- On APFS it is a clone: it shares its disk blocks with the original app and takes no space of its own. (When the shortcut and the app are on different disks, it is a full copy.)
-- Its signature stays valid, so macOS starts it without asking, and it keeps the original app's keychain items and privacy permissions.
-- It sits at another path, which is enough for macOS to treat it as another app, with its own Dock icon.
-- Its icon is a Finder custom icon (the kind you paste into a Get Info window), which is not part of the signature, and its file name is the shortcut's name. The Dock shows both.
-- The launcher makes a new copy when the original app has been updated, and removes the old one.
-
-The copy keeps the original app's bundle identifier, so the menu bar shows the original name.
+The launcher uses the private macOS function `responsibility_spawnattrs_setdisclaim` so the signed process requests its own media permissions. If the function is unavailable or spawning fails, Slab opens the signed inner app through Launch Services with the same profile settings. In that case the Dock can show a second icon. Always pin the outer shortcut from Finder.
 
 Slab tells these apps by what is inside them, not by the names of the pieces: Electron's or Chromium's framework, the helper app of the renderer processes, Chromium's resources, an `app.asar`, or the application class in `Info.plist`. ChatGPT, for one, is an Electron app whose framework and helpers are named after Codex.
 
@@ -172,9 +174,9 @@ Run `slab help` for every option: the icon's picture and color, launch and data 
 
 - Apps that run in the App Sandbox (most Mac App Store apps) keep their data in a container macOS chooses, so it can't be separated.
 - In **Run as the original app** mode, macOS treats the copy as the original app: same Dock icon, and links meant for the app open in whichever copy macOS picks.
-- In **Own Dock icon, from a copy of the app** mode, the copy inside the shortcut is a whole app. Opened on its own (for example after Keep in Dock on its running icon) it uses the original app's data, not the shortcut's.
+- In **Own Dock icon, from a copy of the app** mode, the copy inside the shortcut is a whole app. Opening the inner app directly skips profile setup and uses the original app’s data.
 - In that mode, a link goes to the copy you used last, which is a guess. If you switch to another copy before the link arrives, it lands there: go back to the right copy and open the link again.
-- macOS may ignore a separate home folder in **New instance through macOS** mode.
+- Some apps ignore a separate home folder or store sign-in details in the shared keychain. Check the account in a new copy before you use it.
 - Slab isn't notarized. Builds you make yourself open without warnings.
 
 ## What Slab changes on your Mac

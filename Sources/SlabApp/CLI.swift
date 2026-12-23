@@ -200,7 +200,7 @@ enum CLI {
             print("Note: the copy keeps its account, chats and settings in \(DataLayout.codexHome(config.dataURL).path) instead of ~/.codex.")
         }
         if config.launchMode == .clonedIdentity {
-            print("Note: to keep the copy in the Dock, drag the shortcut there from the Finder. Keep in Dock on the running icon pins the copy of \(target.displayName) inside the shortcut, which opens with \(target.displayName)'s own data.")
+            print("Note: to keep the copy in the Dock, drag the shortcut from Finder to the Dock. Remove any older icon that points inside Contents/Clone.")
             if !LinkRouter.schemes(of: target).isEmpty {
                 print(config.routesLinks
                     ? "Note: while the copy is open, links for \(target.displayName) go to the \(target.displayName) you used last."

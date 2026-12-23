@@ -30,8 +30,12 @@ public enum AppClone {
     /// Where the copy of the installed build of `target` is, or will be. Its file name is the
     /// shortcut's name, because that is what the Dock shows under the icon.
     public static func appURL(shortcut: ShortcutBundle, config: ShortcutConfig, target: TargetApp) -> URL {
+        appURL(shortcut: shortcut, config: config, stamp: stamp(for: target))
+    }
+
+    public static func appURL(shortcut: ShortcutBundle, config: ShortcutConfig, stamp: String) -> URL {
         shortcut.clonesFolder
-            .appendingPathComponent(stamp(for: target), isDirectory: true)
+            .appendingPathComponent(stamp, isDirectory: true)
             .appendingPathComponent(Slab.sanitizedFileName(config.name) + ".app", isDirectory: true)
     }
 
@@ -74,6 +78,9 @@ public enum AppClone {
             try fm.moveItem(at: staging, to: current)
         }
 
+        // Launch through the same bundle the user pinned. The executable and its helpers
+        // live inside that bundle, so Chromium can still read them in its sandbox.
+        try BundleMirror.sync(shortcut: shortcut, config: config, target: TargetApp(url: app))
         removeOldCopies(shortcut: shortcut, keeping: current.lastPathComponent, executableName: target.executableName)
         return app
     }

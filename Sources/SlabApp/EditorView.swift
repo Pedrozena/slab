@@ -333,7 +333,7 @@ struct EditorView: View {
             result.append("Sign in once in each copy: each keeps its own account, chats and settings. Claude in Chrome pairs only with the original Claude app, because Claude turns pairing off when its data folder is moved.")
         }
         if draft.launchMode == .clonedIdentity {
-            result.append("To keep this copy in the Dock, drag the shortcut there from the Finder. Keep in Dock on the running icon pins the copy of \(name) inside the shortcut, which opens with \(name)'s own data.")
+            result.append("To keep this copy in the Dock, drag the shortcut from Finder to the Dock. Remove any older icon that points inside Contents/Clone.")
             if !LinkRouter.schemes(of: target).isEmpty {
                 result.append(draft.routesLinks
                     ? "While this copy is open, links for \(name), such as sign-in links from your browser, go to the \(name) you used last: this copy, another copy, or the original."

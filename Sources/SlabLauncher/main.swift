@@ -1,9 +1,8 @@
 // The executable inside every shortcut (Contents/MacOS/SlabLauncher).
 //
-// Launch Services starts it when the shortcut is opened. It reads the shortcut's settings,
-// refreshes the links to the original app, prepares the data folder, and then replaces itself
-// with the original app's executable (execve), so no extra process stays behind.
+// Prepare the shortcut's data and start the app directly or through Launch Services.
 
+import AppKit
 import CoreFoundation
 import SlabKit
 import Foundation
@@ -30,6 +29,7 @@ func cStrings(_ strings: [String]) -> [UnsafeMutablePointer<CChar>?] {
 }
 
 let shortcut = ShortcutBundle(url: Bundle.main.bundleURL)
+CopyRegistration.watchIfNeeded(shortcut)
 let shortcutName = shortcut.url.deletingPathExtension().lastPathComponent
 
 let config: ShortcutConfig
@@ -57,6 +57,12 @@ do {
         try BundleMirror.sync(shortcut: shortcut, config: config, target: target)
     }
     if config.launchMode == .clonedIdentity {
+        // The link handler can give links back only to a registered installation.
+        if let identifier = target.bundleIdentifier,
+           !NSWorkspace.shared.urlsForApplications(withBundleIdentifier: identifier).contains(where: { $0.standardizedFileURL == target.url }) {
+            BundleMirror.register(target.url)
+        }
+        try CopyRegistration.start(shortcut, config: config)
         try AppClone.prepare(shortcut: shortcut, config: config, target: target)
         // Without the link handler the copy still runs; its links then open in the original app.
         if config.routesLinks, !LinkRouter.schemes(of: target).isEmpty,
@@ -79,6 +85,24 @@ log("\(config.name): \(config.launchMode.rawValue), data \(config.dataMode.rawVa
     + "run \(plan.executablePath) with \(plan.arguments.count) argument(s), "
     + "env \(plan.environmentOverrides.keys.sorted().joined(separator: ","))")
 
+// Keep the PID that the Dock is already tracking. A plain execve leaves privacy
+// requests attributed to SlabLauncher, so hand responsibility to the signed copy.
+// On success POSIX_SPAWN_SETEXEC replaces this process and never returns.
+func replaceWithCopy() {
+    typealias SetDisclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
+    guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim") else { return }
+    let setDisclaim = unsafeBitCast(symbol, to: SetDisclaim.self)
+    var attributes: posix_spawnattr_t?
+    guard posix_spawnattr_init(&attributes) == 0 else { return }
+    defer { posix_spawnattr_destroy(&attributes) }
+    guard posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETEXEC)) == 0,
+          setDisclaim(&attributes, 1) == 0 else { return }
+    let argv = cStrings([plan.executablePath] + plan.arguments)
+    let envp = cStrings(plan.environment(base: ProcessInfo.processInfo.environment).map { "\($0.key)=\($0.value)" })
+    let error = posix_spawn(nil, plan.executablePath, nil, &attributes, argv, envp)
+    log("\(config.name): could not replace launcher (error \(error))")
+}
+
 switch plan.kind {
 case .exec:
     let argv = cStrings([plan.executablePath] + plan.arguments)
@@ -87,18 +111,23 @@ case .exec:
     let reason = String(cString: strerror(errno))
     fail("\(config.name) cannot start", SlabError.execFailed(plan.executablePath, reason).localizedDescription)
 
-case .open:
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    process.arguments = plan.openArguments
-    do {
-        try process.run()
-        process.waitUntilExit()
-    } catch {
-        fail("\(config.name) cannot start", error.localizedDescription)
+case .spawnCopy(let fallback):
+    replaceWithCopy()
+    log("\(config.name): starting the signed copy through Launch Services instead")
+    openApplication(fallback)
+case .openApplication(let app):
+    openApplication(app)
+}
+
+func openApplication(_ app: URL) -> Never {
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.createsNewApplicationInstance = true
+    configuration.arguments = plan.arguments
+    // Keep environment values out of the command line.
+    configuration.environment = plan.environmentOverrides
+    NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, error in
+        if let error { fail("\(config.name) cannot start", error.localizedDescription) }
+        exit(0)
     }
-    if process.terminationStatus != 0 {
-        fail("\(config.name) cannot start", "macOS could not open \(target.url.path) (open exited with \(process.terminationStatus)).")
-    }
-    exit(0)
+    dispatchMain()
 }

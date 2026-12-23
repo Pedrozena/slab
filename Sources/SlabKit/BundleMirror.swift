@@ -15,7 +15,8 @@ public enum InfoPlistBuilder {
     /// `CFBundleName` is kept on purpose: Electron derives the names of its helper apps from it.
     public static func mirrored(from targetInfo: [String: Any], config: ShortcutConfig) -> [String: Any] {
         var info = targetInfo
-        info["CFBundleIdentifier"] = config.bundleIdentifier
+        // Chromium's sandbox matches the helper IPC service against the app's identifier.
+        if config.launchMode != .clonedIdentity { info["CFBundleIdentifier"] = config.bundleIdentifier }
         info["CFBundleExecutable"] = ShortcutBundle.launcherName
         info["CFBundleDisplayName"] = config.name
         info["CFBundleIconFile"] = ShortcutBundle.iconName
@@ -38,6 +39,12 @@ public enum InfoPlistBuilder {
 
     /// Info.plist for the modes where the shortcut is only a launcher.
     public static func standalone(config: ShortcutConfig, target: TargetApp) -> [String: Any] {
+        if config.launchMode == .clonedIdentity {
+            // Only the running copy needs the original identifier for Chromium IPC.
+            var info = mirrored(from: target.info, config: config)
+            info["CFBundleIdentifier"] = config.bundleIdentifier
+            return info
+        }
         var info: [String: Any] = [
             "CFBundleIdentifier": config.bundleIdentifier,
             "CFBundleName": config.name,
@@ -52,7 +59,7 @@ public enum InfoPlistBuilder {
             "NSHighResolutionCapable": true,
         ]
         if let environment = target.info["LSEnvironment"] { info["LSEnvironment"] = environment }
-        // The launcher only calls `open` and quits, so it should not show up in the Dock.
+        // Keep the launcher out of the Dock while Launch Services opens the app.
         if config.launchMode == .launchServices { info["LSUIElement"] = true }
         info[ShortcutBundle.infoPlistMarkerKey] = marker(config)
         return info
@@ -92,6 +99,8 @@ public enum BundleMirror {
     @discardableResult
     public static func sync(shortcut: ShortcutBundle, config: ShortcutConfig, target: TargetApp, registerChanges: Bool = true) throws -> Bool {
         let fm = FileManager.default
+        let isCopy = config.launchMode == .clonedIdentity
+        let managedRoot = isCopy ? shortcut.clonesFolder : nil
         let source = target.url.appendingPathComponent("Contents", isDirectory: true)
         try fm.createDirectory(at: shortcut.macOS, withIntermediateDirectories: true)
         try fm.createDirectory(at: shortcut.resources, withIntermediateDirectories: true)
@@ -104,11 +113,11 @@ public enum BundleMirror {
         }()
 
         var changed = false
-        changed = try FileLinks.mirror(source: source, into: shortcut.contents) { name in
+        changed = try FileLinks.mirror(source: source, into: shortcut.contents, managedRoot: managedRoot) { name in
             !unlinkedContents.contains(name) && !(name == "PlugIns" && pluginsHoldOnlyExtensions)
         } || changed
 
-        changed = try FileLinks.mirror(source: source.appendingPathComponent("MacOS"), into: shortcut.macOS) { name in
+        changed = try FileLinks.mirror(source: source.appendingPathComponent("MacOS"), into: shortcut.macOS, managedRoot: managedRoot) { name in
             name != ShortcutBundle.launcherName
         } || changed
 
@@ -119,17 +128,33 @@ public enum BundleMirror {
             name.hasSuffix(".lproj")
                 && FileLinks.exists(resourcesSource.appendingPathComponent(name).appendingPathComponent("InfoPlist.strings").path)
         }
-        changed = try FileLinks.mirror(source: resourcesSource, into: shortcut.resources) { name in
-            !ShortcutBundle.reservedResourceNames.contains(name) && !localizesName(name)
+        changed = try FileLinks.mirror(source: resourcesSource, into: shortcut.resources, managedRoot: managedRoot) { name in
+            !ShortcutBundle.reservedResourceNames.contains(name) && !localizesName(name) && !(isCopy && name.hasSuffix(".asar"))
         } || changed
         for name in FileLinks.names(in: resourcesSource) where localizesName(name) {
             changed = try FileLinks.mirror(
                 source: resourcesSource.appendingPathComponent(name, isDirectory: true),
-                into: shortcut.resources.appendingPathComponent(name, isDirectory: true)
+                into: shortcut.resources.appendingPathComponent(name, isDirectory: true), managedRoot: managedRoot
             ) { $0 != "InfoPlist.strings" } || changed
         }
 
-        let info = InfoPlistBuilder.mirrored(from: target.info, config: config)
+        var info = InfoPlistBuilder.mirrored(from: target.info, config: config)
+        if isCopy {
+            // Electron verifies archives by their real path relative to Contents. A link into
+            // Clone changes that path. Keep the original hashes and place real files here.
+            let stamp = target.url.deletingLastPathComponent().lastPathComponent
+            let previous = try? TargetApp(url: shortcut.url).info["SlabCloneStamp"] as? String
+            info["SlabCloneStamp"] = stamp
+            for name in FileLinks.names(in: resourcesSource) where name.hasSuffix(".asar") {
+                let archive = shortcut.resources.appendingPathComponent(name)
+                guard previous != stamp || !FileLinks.isRegularFile(archive.path) else { continue }
+                let staged = shortcut.resources.appendingPathComponent(".slab-" + UUID().uuidString)
+                defer { try? fm.removeItem(at: staged) }
+                try fm.copyItem(at: resourcesSource.appendingPathComponent(name), to: staged)
+                guard rename(staged.path, archive.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                changed = true
+            }
+        }
         if try InfoPlistBuilder.write(info, to: shortcut.infoPlist) {
             changed = true
         }
