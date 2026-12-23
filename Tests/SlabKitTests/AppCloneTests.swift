@@ -35,6 +35,18 @@ final class AppCloneTests: FolderTestCase {
         XCTAssertEqual(AppClone.executablePaths(shortcut: shortcut, executableName: "Chat"), [copy.path + "/Contents/MacOS/Chat"])
     }
 
+    func testASymlinkedAppIsCopiedAndLeftAlone() throws {
+        let link = url("Linked Chat.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target.url)
+        let linked = try TargetApp(url: XCTUnwrap(TargetApp.locate(path: link.path, bundleIdentifier: nil)))
+        try shortcut.writeIcon(Data("icns".utf8) + Data([0, 0, 0, 12]) + Data("data".utf8))
+
+        let copy = try AppClone.prepare(shortcut: shortcut, config: config, target: linked)
+        XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: copy.path), "the copy is an app, not a link to the original")
+        XCTAssertTrue(FinderIcon.isSet(on: copy))
+        XCTAssertFalse(FinderIcon.isSet(on: target.url), "the original app is never touched")
+    }
+
     func testPrepareKeepsACopyThatIsUpToDate() throws {
         let copy = try AppClone.prepare(shortcut: shortcut, config: config, target: target)
         let marker = copy.appendingPathComponent("Contents/marker")

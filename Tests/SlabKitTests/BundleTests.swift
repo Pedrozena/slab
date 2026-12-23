@@ -124,6 +124,13 @@ final class TargetAppTests: FolderTestCase {
         XCTAssertEqual(TargetApp.locate(path: notes.path, bundleIdentifier: nil)?.standardizedFileURL, notes.standardizedFileURL)
         XCTAssertNil(TargetApp.locate(path: url("Missing.app").path, bundleIdentifier: nil))
     }
+
+    func testLocateFollowsASymlink() throws {
+        let notes = try app("Notes", bundleIdentifier: "com.example.notes")
+        let link = url("Linked Notes.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: notes)
+        XCTAssertEqual(TargetApp.locate(path: link.path, bundleIdentifier: nil)?.path, notes.resolvingSymlinksInPath().path)
+    }
 }
 
 final class InfoPlistBuilderTests: FolderTestCase {

@@ -399,7 +399,10 @@ final class ShortcutDraft: ObservableObject {
         guard let target else { return nil }
         var config = original?.config ?? ShortcutBuilder.defaultConfig(target: target, name: trimmedName)
         config.name = trimmedName
-        config.targetPath = target.url.path
+        // `locate` follows symlinks. Keep the recorded path while it still leads to this app.
+        if TargetApp.locate(path: config.targetPath, bundleIdentifier: nil)?.path != target.url.path {
+            config.targetPath = target.url.path
+        }
         config.targetBundleIdentifier = target.bundleIdentifier
         config.launchMode = launchMode
         config.dataMode = dataMode

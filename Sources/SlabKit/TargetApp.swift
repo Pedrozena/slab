@@ -184,10 +184,13 @@ public struct TargetApp {
 
     /// Finds the original app: at `path` if it is still there, otherwise by bundle identifier in
     /// the usual application folders.
+    ///
+    /// A symlink is followed to the app itself. Copying a symlink copies only the link, so the
+    /// "copy" would be the original app, and the shortcut's icon would end up on it.
     public static func locate(path: String, bundleIdentifier: String?) -> URL? {
         let expanded = Slab.expandTilde(path)
         if FileManager.default.fileExists(atPath: expanded + "/Contents/Info.plist") {
-            return URL(fileURLWithPath: expanded, isDirectory: true)
+            return URL(fileURLWithPath: expanded, isDirectory: true).resolvingSymlinksInPath()
         }
         guard let bundleIdentifier else { return nil }
         let roots = ["/Applications", Slab.realHome.appendingPathComponent("Applications").path, "/Applications/Utilities", "/System/Applications"]
@@ -199,7 +202,7 @@ public struct TargetApp {
                 for candidate in candidates {
                     let url = URL(fileURLWithPath: candidate, isDirectory: true)
                     if ShortcutBundle.isShortcut(url) { continue }
-                    if let app = try? TargetApp(url: url), app.bundleIdentifier == bundleIdentifier { return url }
+                    if let app = try? TargetApp(url: url), app.bundleIdentifier == bundleIdentifier { return url.resolvingSymlinksInPath() }
                 }
             }
         }
