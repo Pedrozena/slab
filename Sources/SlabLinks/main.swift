@@ -101,7 +101,9 @@ final class LinkHandler: NSObject, NSApplicationDelegate {
             self.bundle = bundle
             executable = app.executableURL?.path
             pid = app.processIdentifier
-            isCopy = AppClone.isCopy(appPath: bundle.path, executablePath: RunningProcesses.executablePath(of: pid))
+            // macOS can list a copy that replaced its launcher with pid -1; then ask the kernel by path.
+            let process = pid > 0 ? pid : executable.flatMap { RunningProcesses.pids(runningAnyOf: [$0])[$0]?.first }
+            isCopy = AppClone.isCopy(appPath: bundle.path, executablePath: process.flatMap(RunningProcesses.executablePath(of:)))
         }
 
     }
