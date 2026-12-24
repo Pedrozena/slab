@@ -105,6 +105,8 @@ final class Updater: ObservableObject {
         relauncher.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; open \"$2\"", "sh",
                                 String(ProcessInfo.processInfo.processIdentifier), appURL.path]
         try? relauncher.run()
+        // The button is in a sheet, and AppKit only beeps when asked to quit while a sheet is open.
+        for window in NSApp.windows { window.preventsApplicationTerminationWhenModal = false }
         NSApp.terminate(nil)
     }
 
